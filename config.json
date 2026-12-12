@@ -1,0 +1,82 @@
+{
+  "model": {
+    "type": "full",
+    "input_features": 150,
+    "num_classes": 20,
+    "checkpoint_dir": "checkpoints",
+    "default_checkpoint": "checkpoints/bug_hunter_model.pth"
+  },
+  "training": {
+    "default_epochs": 50,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "weight_decay": 0.00001,
+    "early_stopping_patience": 10,
+    "scheduler_patience": 5,
+    "scheduler_factor": 0.5,
+    "train_val_split": 0.8,
+    "synthetic_samples": 20000
+  },
+  "scanner": {
+    "timeout": 10,
+    "max_workers": 5,
+    "max_pages_per_target": 50,
+    "request_delay": 0.5,
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+  },
+  "inference": {
+    "confidence_threshold": 0.5,
+    "multi_label_threshold": 0.3,
+    "severity_critical": 4,
+    "severity_high": 3,
+    "severity_medium": 2,
+    "severity_low": 1
+  },
+  "output": {
+    "reports_dir": "reports",
+    "datasets_dir": "datasets",
+    "default_report_format": "markdown"
+  },
+  "vulnerability_categories": {
+    "0": "secure",
+    "1": "xss",
+    "2": "sqli",
+    "3": "csrf_missing",
+    "4": "idor",
+    "5": "info_leak",
+    "6": "misconfig",
+    "7": "auth_bypass",
+    "8": "ssrf",
+    "9": "open_redirect",
+    "10": "session_fixation",
+    "11": "clickjacking",
+    "12": "cors_misconfig",
+    "13": "rate_limit_missing",
+    "14": "sensitive_data_exposure",
+    "15": "host_header_spoof",
+    "16": "mass_assignment",
+    "17": "command_injection",
+    "18": "hardcoded_credentials",
+    "19": "unauthenticated_access"
+  },
+  "cve_sources": {
+    "9router_advisories": [
+      "CVE-2026-46339: Unauthenticated RCE via MCP plugin routes",
+      "CVE-2026-55500: Full DB export/import credential theft",
+      "CVE-2026-62312: Authenticated RCE via Host header bypass + MCP",
+      "CVE-2026-49352: Hardcoded JWT secret auth bypass",
+      "CVE-2026-55641: Host-header spoofing unauthenticated proxy",
+      "CVE-2026-55638: /codex rewrite authorization bypass",
+      "CVE-2026-56679: Mass assignment in PATCH /api/settings",
+      "CVE-2026-56675: Reverse proxy locality collapse",
+      "CVE-2026-49353: Host header spoofing local-only gate bypass",
+      "CVE-2026-56676: DNS rebinding SSRF via image prefetch",
+      "CVE-2026-55501: Brute-force bypass via X-Forwarded-For",
+      "CVE-2026-56678: Kiro region injection SSRF",
+      "GHSA-vjc7-jrh9-9j86: Unauthenticated CRUD + API key leak",
+      "GHSA-g6g7-pvmx-m74p: Missing auth + OS command injection",
+      "GHSA-fhh6-4qxv-rpqj: Unauthenticated RCE via MCP routes",
+      "GHSA-86m2-fcxq-5q7c: Host-header spoofing open relay"
+    ]
+  }
+}

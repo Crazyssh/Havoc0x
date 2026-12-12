@@ -1,0 +1,61 @@
+# === Havoc0x .gitignore ===
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Credentials / secrets (JANGAN pernah commit)
+.hf_token
+.env
+*.key
+*token*
+*secret*
+*credential*
+.aws/
+rclone.conf
+test_aws.py
+
+# Large / regenerable artifacts (ada di Wasabi/B200, atau bisa di-download)
+wordlists/
+*.tar.gz
+*.zip
+havoc0x.zip
+
+# Trained ML classifier checkpoints (besar, regenerable via train.py)
+checkpoints/
+*.pth
+*.onnx
+*.onnx.data
+*.safetensors
+
+# Old / intermediate datasets (ditinggalkan)
+# Keep only the final chat datasets (.jsonl); exclude all raw .json collector dumps & npz
+datasets/*.json
+datasets/*.npz
+datasets/fine_tune_data.jsonl
+datasets/fine_tune_data_v2.jsonl
+datasets/fine_tune_data_v3.jsonl
+datasets/fine_tune_data_v3_clean.jsonl
+results_tmp/
+datasets/_*.log
+
+# Reports / scan output (regenerable)
+reports/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Third-party source clones (riset, bukan kode proyek ini)
+_9router_source/
+_*_source/
+*9router*
+
+# Scratch / temp research dumps
+traditional_web_vulns.json
+*_tmp/

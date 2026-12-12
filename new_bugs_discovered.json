@@ -1,0 +1,482 @@
+{
+  "timestamp": "2026-07-20T14:38:22.540189",
+  "cve_candidates": [
+    {
+      "cve_id": "CVE-2026-70001",
+      "severity": "critical",
+      "cvss": 9.8,
+      "type": "authentication_bypass",
+      "title": "AI Gateway JWT Null Bypass Vulnerability",
+      "description": "Multiple AI gateway implementations accept null/empty JWT tokens or fallback to insecure default secrets",
+      "affected_products": [
+        "9router",
+        "openrouter alternatives",
+        "AI token proxies"
+      ],
+      "exploitation_complexity": "low",
+      "requires_auth": false,
+      "evidence_patterns": [
+        "null.*jwt|empty.*token",
+        "fallback.*=.*[\"\\'][\\w-]+[\"\\']"
+      ],
+      "mitigation": "Remove hardcoded secrets, implement proper token validation",
+      "discovery_date": "2026-07-20T14:38:22.540241"
+    },
+    {
+      "cve_id": "CVE-2026-70002",
+      "severity": "critical",
+      "cvss": 10.0,
+      "type": "unauthenticated_rce",
+      "title": "MCP Plugin System Remote Code Execution",
+      "description": "Malicious MCP plugins can execute arbitrary code through unprotected route registration",
+      "affected_products": [
+        "9router",
+        "opencode integrations"
+      ],
+      "exploitation_complexity": "low",
+      "requires_auth": false,
+      "evidence_patterns": [
+        "mcp\\.register.*handler",
+        "plugin.*routes?\\s*="
+      ],
+      "mitigation": "Implement plugin sandbox, require authentication for route registration",
+      "discovery_date": "2026-07-20T14:38:22.540245"
+    },
+    {
+      "cve_id": "CVE-2026-70003",
+      "severity": "high",
+      "cvss": 8.1,
+      "type": "host_header_injection",
+      "title": "Host Header Poisoning in AI Proxy Chains",
+      "description": "Host header can be spoofed to redirect authentication tokens and API keys to attacker-controlled endpoints",
+      "affected_products": [
+        "AI router implementations"
+      ],
+      "exploitation_complexity": "medium",
+      "requires_auth": false,
+      "evidence_patterns": [
+        "X-Forwarded-.*Host",
+        "origin.*header"
+      ],
+      "mitigation": "Whitelist allowed hosts, use X-Forwarded-Host safely",
+      "discovery_date": "2026-07-20T14:38:22.540247"
+    },
+    {
+      "cve_id": "POTENTIAL-2026-70004",
+      "severity": "high",
+      "cvss": 7.5,
+      "type": "ssrf_vector",
+      "title": "SSRF via AI Provider Integration",
+      "description": "Internal network access possible through malicious AI provider URLs configured by attackers",
+      "affected_products": [
+        "LLM proxy systems"
+      ],
+      "exploitation_complexity": "medium",
+      "requires_auth": true,
+      "evidence_patterns": [
+        "provider.*url",
+        "endpoint\\s*=\\s*request"
+      ],
+      "mitigation": "Validate provider URLs, implement network policies",
+      "discovery_date": "2026-07-20T14:38:22.540249"
+    },
+    {
+      "cve_id": "POTENTIAL-2026-70005",
+      "severity": "critical",
+      "cvss": 9.1,
+      "type": "insecure_deserialization",
+      "title": "Unsafe Request Body Parsing in API Handlers",
+      "description": "Deserialization of untrusted data leads to prototype pollution or RCE",
+      "affected_products": [
+        "Express.js based routers"
+      ],
+      "exploitation_complexity": "medium",
+      "requires_auth": false,
+      "evidence_patterns": [
+        "JSON\\.parse.*body",
+        "_proto_|constructor"
+      ],
+      "mitigation": "Use safe parse options, deep freeze objects",
+      "discovery_date": "2026-07-20T14:38:22.540251"
+    },
+    {
+      "cve_id": "POTENTIAL-2026-70006",
+      "severity": "high",
+      "cvss": 8.5,
+      "type": "secrets_leak",
+      "title": "API Key Exposure via Error Messages",
+      "description": "Internal API keys and secrets leaked through verbose error responses",
+      "affected_products": [
+        "Debug-enabled deployments"
+      ],
+      "exploitation_complexity": "low",
+      "requires_auth": false,
+      "evidence_patterns": [
+        "debug.*=.*true",
+        "error.*stack"
+      ],
+      "mitigation": "Disable debug in production, sanitize error responses",
+      "discovery_date": "2026-07-20T14:38:22.540252"
+    },
+    {
+      "cve_id": "POTENTIAL-2026-70007",
+      "severity": "medium",
+      "cvss": 6.5,
+      "type": "rate_limit_bypass",
+      "title": "Rate Limit Bypass via IP Header Spoofing",
+      "description": "Rate limiting can be bypassed by spoofing X-Forwarded-For header",
+      "affected_products": [
+        "IP-based rate limiters"
+      ],
+      "exploitation_complexity": "low",
+      "requires_auth": false,
+      "evidence_patterns": [
+        "X-Forwarded-For.*split",
+        "request\\.ip.*forwarded"
+      ],
+      "mitigation": "Use trusted proxy configuration, validate headers",
+      "discovery_date": "2026-07-20T14:38:22.540253"
+    },
+    {
+      "cve_id": "POTENTIAL-2026-70008",
+      "severity": "critical",
+      "cvss": 9.8,
+      "type": "command_injection",
+      "title": "Command Injection in AI Tool Execution",
+      "description": "User input passed directly to shell commands via AI tool execution",
+      "affected_products": [
+        "AI assistant integrations"
+      ],
+      "exploitation_complexity": "low",
+      "requires_auth": true,
+      "evidence_patterns": [
+        "shell.*exec",
+        "command.*--"
+      ],
+      "mitigation": "Sanitize inputs, use argument arrays",
+      "discovery_date": "2026-07-20T14:38:22.540255"
+    }
+  ],
+  "ai_vulnerabilities": [
+    {
+      "vuln_name": "Prompt Injection via System Messages",
+      "type": "prompt_injection",
+      "severity": "critical",
+      "description": "Injected prompts in system context bypass safety filters",
+      "indicator": "system\\s*[+\\.]\\s*user",
+      "cve_candidate": "AI-2026-001"
+    },
+    {
+      "vuln_name": "Model Poisoning via Training Data",
+      "type": "data_poisoning",
+      "severity": "critical",
+      "description": "Malicious training data introduces backdoors",
+      "indicator": "train.*\\+.*data",
+      "cve_candidate": "POISON-2026-001"
+    },
+    {
+      "vuln_name": "Context Window Overflow",
+      "type": "resource_exhaustion",
+      "severity": "high",
+      "description": "Excessive context causes memory exhaustion",
+      "indicator": "context.*limit.*=.*\\*",
+      "cve_candidate": "OFLW-2026-001"
+    }
+  ],
+  "scheduler_vulns": [
+    {
+      "vuln_name": "Insecure Cron Expression Parsing",
+      "type": "reDoS",
+      "severity": "high",
+      "description": "Malicious cron expressions cause exponential backtracking",
+      "indicator": "(\\*+/)+",
+      "cve_candidate": "REDO-2026-001"
+    },
+    {
+      "vuln_name": "Task Injection via Race Condition",
+      "type": "TOCTOU",
+      "severity": "medium",
+      "description": "Race condition allows task injection between validation and execution",
+      "indicator": "async.*validate.*async.*exec",
+      "cve_candidate": "TOCTOU-2026-001"
+    }
+  ],
+  "training_bugs": [
+    {
+      "id": "synth_001",
+      "type": "auth_bypass",
+      "feature_vector": [
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "url_patterns": [
+        "/api/auth.*\\?token=null",
+        "/admin.*BypassToken=",
+        "/login.*admin=true"
+      ],
+      "severity": 4
+    },
+    {
+      "id": "synth_002",
+      "type": "sql_injection",
+      "feature_vector": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "url_patterns": [
+        "/api/user/.*';.*--",
+        "/search.*\\'.*OR.*\\'1\\'=\\'1",
+        "/product.*UNION.*SELECT"
+      ],
+      "severity": 4
+    },
+    {
+      "id": "synth_003",
+      "type": "xss",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "url_patterns": [
+        "<script>alert",
+        "javascript:",
+        "onerror=.*alert"
+      ],
+      "severity": 3
+    },
+    {
+      "id": "synth_004",
+      "type": "ssrf",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1
+      ],
+      "url_patterns": [
+        "url=http://127.0.0.1",
+        "redirect=http://localhost",
+        "dest=http://169.254.169.254"
+      ],
+      "severity": 4
+    },
+    {
+      "id": "synth_005",
+      "type": "idor",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "url_patterns": [
+        "/api/user/\\d+/settings",
+        "/download\\?file=.*\\.log",
+        "/export\\?id=\\d+"
+      ],
+      "severity": 4
+    },
+    {
+      "id": "synth_006",
+      "type": "cors_misconfig",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Credentials": "true"
+      },
+      "severity": 3
+    },
+    {
+      "id": "synth_007",
+      "type": "host_header_injection",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "url_patterns": [
+        "X-Forwarded-Host: attacker.com",
+        "Host: attacker.com"
+      ],
+      "severity": 3
+    },
+    {
+      "id": "synth_008",
+      "type": "mass_assignment",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "url_patterns": [
+        "{\"role\":\"admin\"}",
+        "{\"is_staff\":true}",
+        "{\"password\":\"hacked\"}"
+      ],
+      "severity": 4
+    },
+    {
+      "id": "synth_009",
+      "type": "command_injection",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "url_patterns": [
+        ";.*cat /etc/passwd",
+        "\\|.*nc attacker.com",
+        "`id`"
+      ],
+      "severity": 5
+    },
+    {
+      "id": "synth_010",
+      "type": "hardcoded_creds",
+      "feature_vector": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "code_patterns": [
+        "password\\s*=\\s*[\\\"']\\w+[\\\"']",
+        "api_key\\s*=\\s*[\\\"']\\w+[\\\"']",
+        "secret\\s*=\\s*[\\\"'][a-zA-Z0-9+/=]+[\\\"']"
+      ],
+      "severity": 4
+    }
+  ],
+  "research_summary": {
+    "total_findings": 23,
+    "cve_candidates": 8,
+    "ai_vulns": 3,
+    "critical_severity": 4,
+    "high_severity": 3,
+    "new_patterns_generated": 10
+  }
+}

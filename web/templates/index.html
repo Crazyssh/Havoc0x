@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Bug Hunter</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --bg: #0a0a0f; --card: #12121a; --border: #1e1e2e;
+            --text: #e0e0e0; --muted: #888; --accent: #6c5ce7;
+            --critical: #ff0040; --high: #ff6b35; --medium: #ffd93d;
+            --low: #6bff6b; --secure: #00d4aa;
+        }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        
+        header { text-align: center; padding: 40px 0 30px; }
+        header h1 { font-size: 2.5em; background: linear-gradient(135deg, var(--accent), #a29bfe); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        header p { color: var(--muted); margin-top: 8px; font-size: 1.1em; }
+        
+        .scan-box { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 30px; margin-bottom: 30px; }
+        .input-row { display: flex; gap: 12px; }
+        .input-row input { flex: 1; padding: 14px 18px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; color: var(--text); font-size: 16px; outline: none; transition: border 0.3s; }
+        .input-row input:focus { border-color: var(--accent); }
+        .btn { padding: 14px 28px; border: none; border-radius: 10px; font-size: 16px; font-weight: 600; cursor: pointer; transition: all 0.3s; }
+        .btn-primary { background: var(--accent); color: white; }
+        .btn-primary:hover { background: #5a4bd4; transform: translateY(-1px); }
+        .btn-secondary { background: var(--border); color: var(--text); }
+        .btn-secondary:hover { background: #2a2a3e; }
+        .btn-group { display: flex; gap: 8px; margin-top: 12px; }
+        
+        .loading { display: none; text-align: center; padding: 40px; }
+        .loading.active { display: block; }
+        .spinner { width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 16px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        
+        .results { display: none; }
+        .results.active { display: block; }
+        
+        .result-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+        .result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .result-url { font-size: 1.1em; color: var(--accent); word-break: break-all; }
+        .result-meta { color: var(--muted); font-size: 0.9em; }
+        
+        .severity-badge { display: inline-block; padding: 6px 14px; border-radius: 20px; font-weight: 600; font-size: 0.85em; text-transform: uppercase; }
+        .severity-critical { background: rgba(255,0,64,0.15); color: var(--critical); border: 1px solid rgba(255,0,64,0.3); }
+        .severity-high { background: rgba(255,107,53,0.15); color: var(--high); border: 1px solid rgba(255,107,53,0.3); }
+        .severity-medium { background: rgba(255,217,61,0.15); color: var(--medium); border: 1px solid rgba(255,217,61,0.3); }
+        .severity-low { background: rgba(107,255,107,0.15); color: var(--low); border: 1px solid rgba(107,255,107,0.3); }
+        .severity-secure { background: rgba(0,212,170,0.15); color: var(--secure); border: 1px solid rgba(0,212,170,0.3); }
+        
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
+        .stat { background: var(--bg); border-radius: 10px; padding: 16px; text-align: center; }
+        .stat-value { font-size: 1.8em; font-weight: 700; }
+        .stat-label { color: var(--muted); font-size: 0.85em; margin-top: 4px; }
+        
+        .vuln-list { margin-top: 16px; }
+        .vuln-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--bg); border-radius: 8px; margin-bottom: 8px; }
+        .vuln-name { font-weight: 600; }
+        .vuln-confidence { font-size: 0.9em; }
+        
+        .confidence-bar { width: 100px; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-left: 12px; display: inline-block; vertical-align: middle; }
+        .confidence-fill { height: 100%; border-radius: 3px; transition: width 0.5s; }
+        
+        .history-section { margin-top: 40px; }
+        .history-section h2 { font-size: 1.4em; margin-bottom: 16px; }
+        .history-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; cursor: pointer; transition: border 0.3s; }
+        .history-item:hover { border-color: var(--accent); }
+        
+        .report-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-top: 16px; white-space: pre-wrap; font-family: 'Consolas', monospace; font-size: 0.9em; max-height: 500px; overflow-y: auto; }
+        
+        .tech-stack { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .tech-tag { padding: 4px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 20px; font-size: 0.85em; }
+        
+        .footer { text-align: center; padding: 40px 0; color: var(--muted); font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>AI Bug Hunter</h1>
+            <p>ML-Powered Website Vulnerability Scanner</p>
+        </header>
+        
+        <div class="scan-box">
+            <div class="input-row">
+                <input type="text" id="urlInput" placeholder="Enter target URL (e.g., https://example.com)" autofocus>
+                <button class="btn btn-primary" onclick="startScan('quick')">Quick Scan</button>
+                <button class="btn btn-secondary" onclick="startScan('deep')">Deep Scan</button>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-secondary" onclick="startScan('target')">Full Target Scan</button>
+                <button class="btn btn-primary" onclick="startScan('deep-ai')" style="background:linear-gradient(135deg,#6c5ce7,#a29bfe)">Deep AI Analysis</button>
+                <span style="color: var(--muted); font-size: 0.85em; align-self: center;">AI Reasoning + Anomaly Detection</span>
+            </div>
+        </div>
+        
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p id="loadingText">Scanning target...</p>
+        </div>
+        
+        <div class="results" id="results">
+            <div class="result-card" id="resultCard"></div>
+        </div>
+        
+        <div class="history-section">
+            <h2>Scan History</h2>
+            <div id="historyList"></div>
+        </div>
+        
+        <div class="footer">
+            <p>AI Bug Hunter — ML Model with 15 vulnerability classes | 70 features | PyTorch</p>
+        </div>
+    </div>
+    
+    <script>
+        const urlInput = document.getElementById('urlInput');
+        const loading = document.getElementById('loading');
+        const loadingText = document.getElementById('loadingText');
+        const results = document.getElementById('results');
+        const resultCard = document.getElementById('resultCard');
+        const historyList = document.getElementById('historyList');
+        
+        urlInput.addEventListener('keypress', e => { if (e.key === 'Enter') startScan('quick'); });
+        
+        async function startScan(type) {
+            const url = urlInput.value.trim();
+            if (!url) return;
+            
+            loading.classList.add('active');
+            results.classList.remove('active');
+            loadingText.textContent = type === 'target' ? 'Full target scan in progress...' : type === 'deep-ai' ? 'AI Deep Analysis (anomaly detection + chain building + code analysis)...' : 'Scanning...';
+            
+            try {
+                const endpoint = type === 'deep-ai' ? '/api/deep-analyze' : type === 'target' ? '/api/target-scan' : '/api/scan';
+                const body = type === 'target' ? { url, max_pages: 15 } : { url, type };
+                
+                const resp = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+                
+                displayResult(data, type);
+                loadHistory();
+            } catch (err) {
+                resultCard.innerHTML = `<div style="color: var(--critical);">Error: ${err.message}</div>`;
+                results.classList.add('active');
+            }
+            
+            loading.classList.remove('active');
+        }
+        
+        function displayResult(data, type) {
+            if (type === 'target') {
+                displayTargetResult(data);
+            } else if (type === 'deep-ai') {
+                displayDeepResult(data);
+            } else {
+                displayQuickResult(data);
+            }
+            results.classList.add('active');
+        }
+        
+        function displayQuickResult(data) {
+            const sevClass = `severity-${data.severity_label.toLowerCase()}`;
+            const topVulns = data.top_vulnerabilities || [];
+            
+            let vulnHtml = topVulns.map(v => {
+                const conf = (v.confidence * 100).toFixed(1);
+                const color = getSeverityColor(v.severity);
+                return `
+                    <div class="vuln-item">
+                        <span class="vuln-name">${v.type.toUpperCase()}</span>
+                        <span class="vuln-confidence">
+                            ${conf}%
+                            <span class="confidence-bar"><span class="confidence-fill" style="width:${conf}%;background:${color}"></span></span>
+                        </span>
+                    </div>`;
+            }).join('');
+            
+            resultCard.innerHTML = `
+                <div class="result-header">
+                    <div>
+                        <div class="result-url">${data.url}</div>
+                        <div class="result-meta">Scanned in ${data.scan_time}s</div>
+                    </div>
+                    <span class="severity-badge ${sevClass}">${data.severity_label}</span>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat">
+                        <div class="stat-value" style="color:${getSeverityColor(SEVERITY_MAP[data.primary_finding] || 0)}">${(data.confidence*100).toFixed(1)}%</div>
+                        <div class="stat-label">Confidence</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat-value">${data.primary_finding.toUpperCase()}</div>
+                        <div class="stat-label">Primary Finding</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat-value">${data.scan_time}s</div>
+                        <div class="stat-label">Scan Time</div>
+                    </div>
+                </div>
+                <h3 style="margin: 16px 0 8px;">Detected Vulnerabilities</h3>
+                <div class="vuln-list">${vulnHtml}</div>
+            `;
+        }
+        
+        function displayTargetResult(data) {
+            const s = data.summary;
+            let findingsHtml = (data.findings || []).slice(0, 20).map(f => {
+                const sevClass = `severity-${f.severity_label.toLowerCase()}`;
+                return `
+                    <div class="vuln-item">
+                        <div>
+                            <span class="severity-badge ${sevClass}">${f.severity_label}</span>
+                            <span class="vuln-name" style="margin-left:8px">${f.predicted_class.toUpperCase()}</span>
+                            <span style="color:var(--muted);margin-left:8px;font-size:0.85em">${f.url}</span>
+                        </div>
+                        <span class="vuln-confidence">${(f.confidence*100).toFixed(1)}%</span>
+                    </div>`;
+            }).join('');
+            
+            resultCard.innerHTML = `
+                <div class="result-header">
+                    <div>
+                        <div class="result-url">${data.target}</div>
+                        <div class="result-meta">${data.total_findings} findings in ${data.scan_time}s</div>
+                    </div>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat"><div class="stat-value" style="color:var(--critical)">${s.critical}</div><div class="stat-label">Critical</div></div>
+                    <div class="stat"><div class="stat-value" style="color:var(--high)">${s.high}</div><div class="stat-label">High</div></div>
+                    <div class="stat"><div class="stat-value" style="color:var(--medium)">${s.medium}</div><div class="stat-label">Medium</div></div>
+                    <div class="stat"><div class="stat-value" style="color:var(--low)">${s.low}</div><div class="stat-label">Low</div></div>
+                    <div class="stat"><div class="stat-value" style="color:var(--secure)">${s.secure}</div><div class="stat-label">Secure</div></div>
+                </div>
+                <h3 style="margin:16px 0 8px">Findings</h3>
+                <div class="vuln-list">${findingsHtml}</div>
+                ${data.report ? `<h3 style="margin:16px 0 8px">Report</h3><div class="report-box">${escapeHtml(data.report)}</div>` : ''}
+            `;
+        }
+        
+        function displayDeepResult(data) {
+            const ai = data.ai_result || {};
+            const ml = data.ml_result || {};
+            const threatLevel = data.threat_level || 'UNKNOWN';
+            const threatScore = ((data.threat_score || 0) * 100).toFixed(0);
+            const sevClass = `severity-${threatLevel.toLowerCase()}`;
+            
+            const anomalies = ai.anomalies || [];
+            const chains = ai.attack_chains || [];
+            const hypotheses = ai.hypotheses || [];
+            const codeFindings = ai.code_findings || [];
+            const novelFindings = ai.novel_findings || [];
+            
+            let anomHtml = anomalies.slice(0, 8).map(a => {
+                const cls = `severity-${a.severity.toLowerCase()}`;
+                return `<div class="vuln-item"><div><span class="badge ${cls}">${a.severity}</span> <span style="margin-left:6px">${a.detail}</span></div><span style="color:var(--muted)">${(a.confidence*100).toFixed(0)}%</span></div>`;
+            }).join('');
+            
+            let chainHtml = chains.map(c => {
+                return `<div class="vuln-item"><div><span class="badge badge-critical">CVSS ${c.cvss}</span> <span style="margin-left:6px;font-weight:600">${c.name}</span><br><span style="color:var(--muted);font-size:0.85em">${c.impact}</span></div></div>`;
+            }).join('');
+            
+            let hypoHtml = hypotheses.slice(0, 8).map(h => {
+                const cls = `severity-${h.severity.toLowerCase()}`;
+                return `<div class="vuln-item"><div><span class="badge ${cls}">${h.severity}</span> <span style="margin-left:6px">${h.hypothesis}</span><br><span style="color:var(--accent);font-size:0.85em">Test: ${h.test_suggestion}</span></div><span style="color:var(--muted)">${(h.confidence*100).toFixed(0)}%</span></div>`;
+            }).join('');
+            
+            let codeHtml = codeFindings.slice(0, 8).map(f => {
+                const cls = `severity-${f.severity.toLowerCase()}`;
+                return `<div class="vuln-item"><div><span class="badge ${cls}">${f.severity}</span> <span style="margin-left:6px">${f.detail}</span></div></div>`;
+            }).join('');
+            
+            resultCard.innerHTML = `
+                <div class="result-header">
+                    <div>
+                        <div class="result-url">${data.url}</div>
+                        <div class="result-meta">Deep AI Analysis completed in ${data.total_time}s</div>
+                    </div>
+                    <span class="severity-badge ${sevClass}">${threatLevel} (${threatScore}%)</span>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat"><div class="stat-value" style="color:${threatScore > 60 ? 'var(--critical)' : threatScore > 30 ? 'var(--medium)' : 'var(--secure)'}">${threatScore}%</div><div class="stat-label">Threat Score</div></div>
+                    <div class="stat"><div class="stat-value">${anomalies.length}</div><div class="stat-label">Anomalies</div></div>
+                    <div class="stat"><div class="stat-value">${novelFindings.length}</div><div class="stat-label">Novel Findings</div></div>
+                    <div class="stat"><div class="stat-value">${chains.length}</div><div class="stat-label">Attack Chains</div></div>
+                    <div class="stat"><div class="stat-value">${hypotheses.length}</div><div class="stat-label">Hypotheses</div></div>
+                    <div class="stat"><div class="stat-value">${codeFindings.length}</div><div class="stat-label">Code Issues</div></div>
+                </div>
+                ${anomHtml ? `<h3 style="margin:16px 0 8px">Anomalies (Unknown Patterns)</h3><div class="vuln-list">${anomHtml}</div>` : ''}
+                ${chainHtml ? `<h3 style="margin:16px 0 8px">Attack Chains</h3><div class="vuln-list">${chainHtml}</div>` : ''}
+                ${hypoHtml ? `<h3 style="margin:16px 0 8px">Hypotheses (Potential New Bugs)</h3><div class="vuln-list">${hypoHtml}</div>` : ''}
+                ${codeHtml ? `<h3 style="margin:16px 0 8px">Code Analysis</h3><div class="vuln-list">${codeHtml}</div>` : ''}
+                ${ai.summary ? `<h3 style="margin:16px 0 8px">AI Summary</h3><div class="report-box">${escapeHtml(ai.summary)}</div>` : ''}
+                ${data.report ? `<h3 style="margin:16px 0 8px">Full Report</h3><div class="report-box">${escapeHtml(data.report)}</div>` : ''}
+            `;
+        }
+        
+        async function loadHistory() {
+            try {
+                const resp = await fetch('/api/history');
+                const data = await resp.json();
+                historyList.innerHTML = data.map((h, i) => {
+                    const sev = h.result.severity_label || 'UNKNOWN';
+                    const sevClass = `severity-${sev.toLowerCase()}`;
+                    return `
+                        <div class="history-item" onclick="reShow(${i})">
+                            <div>
+                                <span class="severity-badge ${sevClass}">${sev}</span>
+                                <span style="margin-left:8px">${h.url}</span>
+                            </div>
+                            <span style="color:var(--muted)">${h.timestamp}</span>
+                        </div>`;
+                }).join('') || '<p style="color:var(--muted)">No scans yet</p>';
+            } catch {}
+        }
+        
+        function getSeverityColor(sev) {
+            const colors = {0:'#00d4aa',1:'#6bff6b',2:'#ffd93d',3:'#ff6b35',4:'#ff0040'};
+            return colors[sev] || '#888';
+        }
+        
+        function escapeHtml(text) {
+            const d = document.createElement('div');
+            d.textContent = text;
+            return d.innerHTML;
+        }
+        
+        const SEVERITY_MAP = {xss:3,sqli:4,csrf_missing:3,idor:3,info_leak:2,misconfig:2,auth_bypass:4,ssrf:3,open_redirect:2,session_fixation:2,clickjacking:2,cors_misconfig:3,rate_limit_missing:2,sensitive_data_exposure:3};
+        
+        loadHistory();
+    </script>
+</body>
+</html>
