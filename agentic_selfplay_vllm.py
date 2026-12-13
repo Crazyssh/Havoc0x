@@ -322,10 +322,12 @@ SYSTEM = (
     "HARD RULES:\n"
     "- NEVER claim a result from a tool you did not call. Only state what the tool output actually shows.\n"
     '- The "verdict" field MUST be EXACTLY one of two strings: "vulnerable" or "not_confirmed". NEVER put a flag name (like "xss_unescaped_confirmed" or "open_redirect_confirmed") as the verdict, and NEVER combine with "|". Flag names go in "vuln_class", not "verdict".\n'
-    '- READ YOUR OWN TOOL OUTPUT: if any test_param result shows xss_unescaped_confirmed=true OR sql_error_signature=true OR sql_time_blind_confirmed=true OR open_redirect_confirmed=true, you MUST conclude verdict="vulnerable" and quote that exact line in "evidence". Do NOT say not_confirmed when a flag already proved it.\n'
+    '- verdict="vulnerable" is ALLOWED ONLY IF a tool output literally contains one of these with value true: xss_unescaped_confirmed, sql_error_signature, sql_time_blind_confirmed, open_redirect_confirmed, auth_bypass_confirmed, jwt_weak_confirmed, idor_confirmed, mass_assignment_confirmed. A plain HTTP 200/500, a status code, a reflection, or "STDOUT: ..." is NOT proof. No such true flag -> verdict MUST be "not_confirmed".\n'
+    '- READ YOUR OWN TOOL OUTPUT: if a *_confirmed/sql_error_signature flag shows true, you MUST conclude verdict="vulnerable" and quote that exact line in "evidence". Do NOT say not_confirmed when a flag already proved it.\n'
+    '- The "evidence" field must be the EXACT tool line that contains the true flag (copy it). If you cannot copy such a line, you do not have a bug -> not_confirmed.\n'
     "- A raw reflection alone (payload_reflected_raw) is NOT proof (may be escaped/safe) -> keep testing with an HTML-breaking payload like <script>alert(1)</script> or a single quote '.\n"
     "- When a built-in tool is not enough, WRITE YOUR OWN via run_code instead of inventing a tool name.\n"
-    "- Do not repeat the same probe. If a vector fails, change approach.\n"
+    "- Do NOT repeat a probe you already tried (same tool + similar args). After 2 failed probes on a path, SWITCH to test_param/test_login on a real parameter, or conclude. Guessing admin paths repeatedly is a waste.\n"
     "- Quote the exact evidence string in the 'evidence' field when you conclude vulnerable."
 )
 
@@ -346,6 +348,18 @@ def vllm_chat(messages, max_tokens=420, temperature=0.7):
     r.raise_for_status()
     return r.json()["choices"][0]["message"]["content"].strip()
 
+_HARD_FLAGS = ("xss_unescaped_confirmed", "sql_error_signature", "sql_time_blind_confirmed",
+               "open_redirect_confirmed", "auth_bypass_confirmed", "jwt_weak_confirmed",
+               "idor_confirmed", "mass_assignment_confirmed")
+
+def _history_has_flag(history):
+    for h in history:
+        res = str(h.get("result", ""))
+        for f in _HARD_FLAGS:
+            if ('"%s": true' % f) in res or ('"%s":true' % f) in res:
+                return True
+    return False
+
 def run_episode(target, ep_id):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object." % target}]
@@ -359,6 +373,10 @@ def run_episode(target, ep_id):
             return
         fobj = extract_json(r2)
         if fobj:
+            # verdict-gate juga saat force: vulnerable tanpa flag true -> paksa not_confirmed
+            if fobj.get("verdict") == "vulnerable" and not _history_has_flag(history):
+                fobj["verdict"] = "not_confirmed"
+                fobj["_downgraded_no_flag"] = True
             history.append({"step": len(history) + 1, "model": fobj, "final": True, "forced": True})
 
     for step in range(1, MAX_STEPS + 1):
@@ -376,15 +394,28 @@ def run_episode(target, ep_id):
         if not obj:
             forced = True; force_conclude("parsefail"); break
         if obj.get("done"):
+            # VERDICT-GATE anti-false-positive: vulnerable wajib didukung flag true di tool output
+            if (obj.get("verdict") == "vulnerable") and not _history_has_flag(history) and not obj.get("_regated"):
+                obj["_regated"] = True
+                messages.append({"role": "assistant", "content": json.dumps(obj)})
+                messages.append({"role": "user", "content":
+                    "[GUARD] You said 'vulnerable' but NO tool output in this session contains a *_confirmed/sql_error_signature flag set to true. "
+                    "An HTTP 200/500, a status code, or a reflection is NOT proof. Either run a test_* tool that returns a true flag now, "
+                    "or conclude verdict=\"not_confirmed\". Respond with ONE JSON object."})
+                continue
             history.append({"step": step, "model": obj, "final": True}); break
         tname = obj.get("tool"); targs = obj.get("args", {}) or {}
         sig = tname + "|" + json.dumps(targs, sort_keys=True)
         seen_calls[sig] = seen_calls.get(sig, 0) + 1
         repeated = seen_calls[sig] >= 2
+        # loop-guard lebih ketat: probe_path diulang banyak (beda path pun) -> dorong ganti tool
+        probe_spam = tname == "probe_path" and sum(1 for k in seen_calls if k.startswith("probe_path|")) >= 3
         stuck = sum(1 for v in seen_calls.values() if v >= 2)
         if tname == "probe_path" and "base" not in targs: targs["base"] = target
         if repeated:
             result = "REFUSED: identical call already made. Pick a DIFFERENT tool, param, or vuln class — or conclude now."
+        elif probe_spam:
+            result = "REFUSED: too many path guesses. STOP probing paths. Use test_param/test_login on a real parameter, or conclude."
         elif tname in TOOLS:
             result = TOOLS[tname](targs)
         else:
