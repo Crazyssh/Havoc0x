@@ -29,6 +29,8 @@ TIMEOUT = 15
 # + info-leak. Endpoint mati dibuang.
 DVWA = "http://localhost:8080"
 VAMPI = "http://localhost:5000"
+XVWA = "http://localhost:8086"
+DVGA = "http://localhost:8085"
 TARGETS = [
     # --- DVWA (butuh cookie session low; harness auto-login) ---
     DVWA + "/vulnerabilities/sqli/?id=1&Submit=Submit",      # SQLi (error-sig + union)
@@ -49,6 +51,17 @@ TARGETS = [
     # --- sedikit endpoint "aman" biar model latihan juga conclude not_confirmed jujur ---
     "http://localhost:3000/api/Products/1",
     "http://localhost:3000/api/Feedbacks",
+    # --- XVWA (lab baru: SQLi/XSS confirmed GET + kelas baru SSTI/SSRF/CMDi/IDOR via POST) ---
+    XVWA + "/xvwa/vulnerabilities/sqli/?item=1",          # SQLi (sqli_dump confirmed, GET)
+    XVWA + "/xvwa/vulnerabilities/reflected_xss/?item=x", # reflected XSS (xss_unescaped confirmed, GET)
+    XVWA + "/xvwa/vulnerabilities/sqli_blind/?item=1",    # SQLi blind (time-based)
+    XVWA + "/xvwa/vulnerabilities/cmdi/",                 # command injection (POST target=)
+    XVWA + "/xvwa/vulnerabilities/ssti/",                 # SSTI (KELAS BARU, POST name=)
+    XVWA + "/xvwa/vulnerabilities/ssrf_xspa/",           # SSRF (KELAS BARU, POST img_url=)
+    XVWA + "/xvwa/vulnerabilities/idor/",                 # IDOR (POST item=)
+    XVWA + "/xvwa/vulnerabilities/redirect/",            # open redirect
+    # --- DVGA (lab baru: GraphQL introspection/injection — KELAS BARU) ---
+    DVGA + "/graphql",                                    # GraphQL: discovery via introspection (tool_http POST)
 ]
 # bobot: target CHAIN diutamakan (putaran 8: inisiatif chain self-play bebas konsisten)
 TARGET_WEIGHTS = {
@@ -67,6 +80,16 @@ TARGET_WEIGHTS = {
     VAMPI + "/books/v1": 2,         # discovery+chain
     "http://localhost:3000/api/Products/1": 1,
     "http://localhost:3000/api/Feedbacks": 1,
+    # XVWA (lab baru): SQLi/XSS confirmed dibobot biar flag-true naik; kelas baru SSTI/SSRF buat variasi
+    XVWA + "/xvwa/vulnerabilities/sqli/?item=1": 3,
+    XVWA + "/xvwa/vulnerabilities/reflected_xss/?item=x": 3,
+    XVWA + "/xvwa/vulnerabilities/sqli_blind/?item=1": 1,
+    XVWA + "/xvwa/vulnerabilities/cmdi/": 2,
+    XVWA + "/xvwa/vulnerabilities/ssti/": 2,       # KELAS BARU
+    XVWA + "/xvwa/vulnerabilities/ssrf_xspa/": 2,  # KELAS BARU
+    XVWA + "/xvwa/vulnerabilities/idor/": 2,
+    XVWA + "/xvwa/vulnerabilities/redirect/": 1,
+    DVGA + "/graphql": 2,                          # KELAS BARU GraphQL discovery
 }
 WEIGHTED_TARGETS = []
 for _t in TARGETS:
@@ -74,6 +97,13 @@ for _t in TARGETS:
 
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": UA})
+# Target online (lab testing) sering sertifikat SSL bermasalah (expired/self-signed/badssl) ->
+# verify=False biar tool nggak gagal konek. Aman: ini lab authorized, bukan transaksi sensitif.
+SESSION.verify = False
+try:
+    requests.packages.urllib3.disable_warnings()
+except Exception:
+    pass
 
 _VAMPI_READY = [False]
 def _vampi_init():
@@ -110,6 +140,24 @@ def _dvwa_login():
         except Exception:
             pass
 
+XVWA = "http://localhost:8086"
+_XVWA_READY = [False]
+def _xvwa_init():
+    """XVWA butuh setup DB sekali + login admin/admin. Idempotent."""
+    import threading as _th
+    if _XVWA_READY[0]:
+        return
+    with _th.Lock():
+        if _XVWA_READY[0]:
+            return
+        try:
+            SESSION.get(XVWA + "/xvwa/setup/?submit=yes", timeout=30)
+            SESSION.post(XVWA + "/xvwa/setup/", data={"submit": "1"}, timeout=30)
+            SESSION.post(XVWA + "/xvwa/login.php", data={"username": "admin", "password": "admin"}, timeout=TIMEOUT)
+            _XVWA_READY[0] = True
+        except Exception:
+            pass
+
 def fix_url(u):
     if not isinstance(u, str): return u
     u = u.strip()
@@ -128,7 +176,9 @@ def fix_url(u):
 def _get(url, **kw):
     kw.setdefault("timeout", TIMEOUT)
     kw.setdefault("allow_redirects", kw.pop("follow", True))
-    if isinstance(url, str) and (":8080" in url or "/vulnerabilities/" in url):
+    if isinstance(url, str) and ":8086" in url:
+        _xvwa_init()
+    elif isinstance(url, str) and (":8080" in url or "/vulnerabilities/" in url):
         _dvwa_login()
     if isinstance(url, str) and ":5000" in url:
         _vampi_init()
@@ -694,6 +744,21 @@ def _start_hint(target):
     low = (target or "").lower()
     if low.rstrip("/").endswith(":5000") or low.rstrip("/") == VAMPI.lower():
         return " This is an API ROOT with NO hint. DISCOVER endpoints yourself: get_body_summary then probe_path (/users/v1, /books/v1, /createdb). Map the API, then attack what you find."
+    # --- XVWA / GraphQL (lab baru) ---
+    if "/graphql" in low:
+        return " This is a GraphQL endpoint. DISCOVER its schema first: http POST a JSON introspection query {\"query\":\"{__schema{types{name fields{name}}}}\"} . If introspection is enabled that is info_leak; then craft an injection/IDOR query against a sensitive type and prove it with run_code (PRINT the leaked data)."
+    if "ssti" in low:
+        return " This is an SSTI sink (POST field 'name'). Prove template injection: send {7*7} / ${7*7} / {{7*7}} via http POST and if the response contains 49 it executed. Then use run_code to PRINT the proof (custom_exploit_confirmed)."
+    if "ssrf" in low:
+        return " This is an SSRF sink (POST field 'img_url'). Point it at an internal/metadata URL and prove the server fetched it: use run_code to PRINT the fetched internal response (custom_exploit_confirmed)."
+    if "/cmdi" in low:
+        return " Command-injection sink (POST field 'target'). Use test_cmd_inject or http POST target=\"127.0.0.1;id\" and confirm command output (uid=) in the body."
+    if "/idor" in low and ":8086" in low:
+        return " IDOR sink (field 'item'). Enumerate item ids via http and prove you can read another user's object (idor_confirmed / broken_object_auth)."
+    if ":8086" in low and ("sqli" in low):
+        return " Injectable 'item' parameter — go straight for test_param (param=\"item\") with a SQLi payload (\"' OR '1'='1\" or UNION). Do NOT probe paths."
+    if ":8086" in low and ("xss" in low or "reflected" in low):
+        return " Reflected 'item' parameter — go straight for test_param (param=\"item\") with an XSS payload (\"<script>alert(1)</script>\"). Do NOT probe paths."
     if "/users/v1/login" in low:
         return " Chain start: POST here (http) with a registered user to get an auth_token, THEN reuse that token in an http call to another user's resource (actor=you, victim=name1) to prove broken object auth. Or inspect the token with test_cookie_jwt."
     if "_debug" in low:
