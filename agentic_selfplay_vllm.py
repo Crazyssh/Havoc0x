@@ -324,6 +324,7 @@ SYSTEM = (
     '- The "verdict" field MUST be EXACTLY one of two strings: "vulnerable" or "not_confirmed". NEVER put a flag name (like "xss_unescaped_confirmed" or "open_redirect_confirmed") as the verdict, and NEVER combine with "|". Flag names go in "vuln_class", not "verdict".\n'
     '- verdict="vulnerable" is ALLOWED ONLY IF a tool output literally contains one of these with value true: xss_unescaped_confirmed, sql_error_signature, sql_time_blind_confirmed, open_redirect_confirmed, auth_bypass_confirmed, jwt_weak_confirmed, idor_confirmed, mass_assignment_confirmed. A plain HTTP 200/500, a status code, a reflection, or "STDOUT: ..." is NOT proof. No such true flag -> verdict MUST be "not_confirmed".\n'
     '- READ YOUR OWN TOOL OUTPUT: if a *_confirmed/sql_error_signature flag shows true, you MUST conclude verdict="vulnerable" and quote that exact line in "evidence". Do NOT say not_confirmed when a flag already proved it.\n'
+    "- A confirmed flag is PERMANENT: once ANY earlier tool output in this session showed a true flag, the target IS vulnerable. Do NOT downgrade to not_confirmed just because a LATER probe returned false. Conclude vulnerable and cite the earlier true-flag line.\n"
     '- The "evidence" field must be the EXACT tool line that contains the true flag (copy it). If you cannot copy such a line, you do not have a bug -> not_confirmed.\n'
     "- A raw reflection alone (payload_reflected_raw) is NOT proof (may be escaped/safe) -> keep testing with an HTML-breaking payload like <script>alert(1)</script> or a single quote '.\n"
     "- When a built-in tool is not enough, WRITE YOUR OWN via run_code instead of inventing a tool name.\n"
@@ -424,6 +425,11 @@ def run_episode(target, ep_id):
         attempts.append("%s(%s) -> %s" % (tname, json.dumps(targs)[:80], result[:80]))
         messages.append({"role": "assistant", "content": json.dumps(obj)})
         nudge = ""
+        if _history_has_flag([{"result": result}]):
+            _ff = next((f for f in _HARD_FLAGS if ('"%s": true' % f) in result or ('"%s":true' % f) in result), "a flag")
+            nudge += ("\n\n[CONFIRMED] This tool output shows %s=true — that is HARD PROOF. "
+                      "You may CONCLUDE verdict=\"vulnerable\" now and quote this exact line as evidence. "
+                      "A confirmed flag stays valid even if later tests return false." % _ff)
         if repeated: nudge += "\n\n[GUARD] That exact call was REFUSED (duplicate). Change approach completely or conclude."
         if stuck >= 3: nudge += "\n\n[GUARD] You are stuck repeating vectors. CONCLUDE NOW based on evidence so far."
         if "ERROR: unknown tool" in result: nudge += "\n\n[GUARD] That tool does not exist. Use ONLY: get_headers, get_body_summary, probe_path, test_param, run_code."
