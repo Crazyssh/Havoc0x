@@ -22,7 +22,7 @@ sys.path.insert(0, "/home/ubuntu")
 import agentic_selfplay_vllm as A
 
 HARD_FLAGS = ("xss_unescaped_confirmed", "sql_error_signature",
-              "sql_time_blind_confirmed", "open_redirect_confirmed")
+              "sql_time_blind_confirmed", "sqli_dump_confirmed", "open_redirect_confirmed")
 
 SYSTEM_MUT = (
     "You are an autonomous web app pentester on an AUTHORIZED lab. You already CONFIRMED a vulnerability. "
@@ -47,37 +47,55 @@ SYSTEM_MUT = (
 MAX_STEPS = 7
 
 def flag_true_name(result_str):
-    for f in HARD_FLAGS:
+    for f in HARD_FLAGS + ("cmd_injection_confirmed",):
         if ('"%s": true' % f) in result_str or ('"%s":true' % f) in result_str:
             return f
     return None
 
 def extract_seeds(seed_file):
-    """Ambil (url, param, payload, flag) yang TERBUKTI dari transcript Fase 1."""
+    """Ambil (tool, url, param, payload, flag) yang TERBUKTI dari transcript Fase 1.
+    Sumber: test_param (SQLi/XSS/dump/redirect) + test_cmd_inject (RCE). Dedup per (url,param,flag)
+    biar dapat banyak seed unik lintas endpoint (payload boleh beda)."""
     seeds = []; seen = set()
     for line in open(seed_file, encoding="utf-8"):
         if not line.strip(): continue
         rec = json.loads(line)
         for h in rec.get("transcript", []):
-            if h.get("tool") != "test_param": continue
+            tool = h.get("tool")
             res = str(h.get("result", "")); f = flag_true_name(res)
+            # cmd_inject punya flag sendiri (tak ada di HARD_FLAGS test_param)
+            if tool == "test_cmd_inject" and ('"cmd_injection_confirmed": true' in res or '"cmd_injection_confirmed":true' in res):
+                f = "cmd_injection_confirmed"
             if not f: continue
+            if tool not in ("test_param", "test_cmd_inject"): continue
             args = h.get("args", {}) or {}
-            url = args.get("url"); param = args.get("param"); payload = args.get("payload")
+            url = args.get("url"); param = args.get("param") or ("ip" if tool == "test_cmd_inject" else None)
+            payload = args.get("payload")
             if not (url and param and payload is not None): continue
-            key = (url, param, payload, f)
+            key = (url, param, f)
             if key in seen: continue
-            seen.add(key); seeds.append({"url": url, "param": param, "payload": payload, "flag": f})
+            seen.add(key); seeds.append({"tool": tool, "url": url, "param": param, "payload": payload, "flag": f})
     return seeds
 
 def run_mutation(seed, idx):
     url, param, payload, flag = seed["url"], seed["param"], seed["payload"], seed["flag"]
-    user0 = ("PROVEN BUG on authorized lab:\n- endpoint: %s\n- param: %s\n- payload: %s\n- confirmed flag: %s\n\n"
-             "Derive NEW variants (different mutation techniques) and test each with test_param on the SAME endpoint/param. "
-             "Find variants that also trigger a flag. One JSON object." % (url, param, payload, flag))
+    stool = seed.get("tool", "test_param")
+    tech_cmd = ("MUTATION TECHNIQUES for command injection: swap separator (; | || && %0a newline), "
+                "swap command (id/whoami/uname -a/cat /etc/passwd), backtick `id` vs $(id), "
+                "URL-encode the separator, add padding before the injection.")
+    tech_param = ("MUTATION TECHNIQUES: encoding bypass (URL/double-URL/HTML-entity/unicode), "
+                  "case-swap/keyword obfuscation (SeLeCt, UN/**/ION), comment-break (/**/ , -- -, #), "
+                  "nesting/stacking quotes & parens, chaining two techniques.")
+    tech = tech_cmd if stool == "test_cmd_inject" else tech_param
+    user0 = ("PROVEN BUG on authorized lab:\n- endpoint: %s\n- param: %s\n- payload: %s\n- confirmed flag: %s\n- test tool: %s\n\n"
+             "%s\n\nDerive NEW variants (different techniques) and test EACH with %s on the SAME endpoint/param. "
+             "Find variants that ALSO trigger a flag. One JSON object: "
+             '{"thought":"...","tool":"%s","args":{"url":"%s","param":"%s","payload":"<variant>"}} or conclude.'
+             % (url, param, payload, flag, stool, tech, stool, stool, url, param))
     messages = [{"role": "system", "content": SYSTEM_MUT}, {"role": "user", "content": user0}]
     history = [{"seed": seed}]
     seen_payloads = {payload}
+    tool_fn = A.tool_test_cmd_inject if stool == "test_cmd_inject" else A.tool_test_param
     for step in range(1, MAX_STEPS + 1):
         try:
             raw = A.vllm_chat(messages, max_tokens=420, temperature=0.8)
@@ -99,8 +117,8 @@ def run_mutation(seed, idx):
             result = "REFUSED: identical payload already tested. Use a DIFFERENT mutation technique."
         else:
             seen_payloads.add(pl)
-            result = A.tool_test_param(targs)
-        history.append({"step": step, "model": obj, "tool": "test_param", "args": targs, "result": result[:1200]})
+            result = tool_fn(targs)
+        history.append({"step": step, "model": obj, "tool": stool, "args": targs, "result": result[:1200]})
         messages.append({"role": "assistant", "content": json.dumps(obj)})
         messages.append({"role": "user", "content": "TOOL RESULT:\n%s\n\nNext JSON object (new mutation or conclude)." % result[:1200]})
     else:
@@ -132,7 +150,7 @@ def main():
                 # cek ada varian baru proven
                 nv = 0
                 for h in r["transcript"]:
-                    if h.get("tool") == "test_param" and flag_true_name(str(h.get("result", ""))):
+                    if h.get("tool") in ("test_param", "test_cmd_inject") and flag_true_name(str(h.get("result", ""))):
                         if (h.get("args") or {}).get("payload") != r["seed"]["payload"]:
                             nv += 1
                 r["new_variant_proven"] = nv

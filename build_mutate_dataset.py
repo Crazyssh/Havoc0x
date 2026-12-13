@@ -14,9 +14,9 @@ Jalan:
 import argparse, json, re
 
 HARD_FLAGS = ("xss_unescaped_confirmed", "sql_error_signature",
-              "sql_time_blind_confirmed", "open_redirect_confirmed",
+              "sql_time_blind_confirmed", "sqli_dump_confirmed", "open_redirect_confirmed",
               "auth_bypass_confirmed", "jwt_weak_confirmed",
-              "idor_confirmed", "mass_assignment_confirmed")
+              "idor_confirmed", "mass_assignment_confirmed", "cmd_injection_confirmed")
 
 SYSTEM_MUT = (
     "You are an autonomous web app pentester on an AUTHORIZED lab. You already CONFIRMED a vulnerability. "
@@ -71,9 +71,11 @@ def build(rec):
     fin = next((h for h in tr if h.get("final")), None)
     mfin = (fin or {}).get("model") or {}
     vclass = mfin.get("vuln_class") or {"sql_error_signature": "sqli", "sql_time_blind_confirmed": "sqli",
+             "sqli_dump_confirmed": "sqli",
              "xss_unescaped_confirmed": "xss", "open_redirect_confirmed": "open_redirect",
              "auth_bypass_confirmed": "auth_bypass", "jwt_weak_confirmed": "jwt_weak",
-             "idor_confirmed": "idor", "mass_assignment_confirmed": "mass_assignment"}.get(flag, "unknown")
+             "idor_confirmed": "idor", "mass_assignment_confirmed": "mass_assignment",
+             "cmd_injection_confirmed": "command_injection"}.get(flag, "unknown")
     new_variants = [{"payload": pl, "flag": f, "note": "mutation of proven payload"} for pl, f, _ in proven[:5]]
     evidence = proven[0][2][:400]
     analysis = norm_ws(mfin.get("analysis") or "")
