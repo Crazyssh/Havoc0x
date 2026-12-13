@@ -22,11 +22,13 @@ import argparse, json, re
 
 VALID_TOOLS = {"get_headers", "get_body_summary", "probe_path", "test_param",
                "test_login", "test_cookie_jwt", "test_idor", "test_mass_assignment",
-               "test_cmd_inject", "run_code"}
+               "test_cmd_inject", "http", "fuzz", "run_code"}
 HARD_FLAGS = ("xss_unescaped_confirmed", "sql_error_signature",
               "sql_time_blind_confirmed", "sqli_dump_confirmed", "open_redirect_confirmed",
               "auth_bypass_confirmed", "jwt_weak_confirmed",
-              "idor_confirmed", "mass_assignment_confirmed", "cmd_injection_confirmed")
+              "idor_confirmed", "mass_assignment_confirmed", "cmd_injection_confirmed",
+              "broken_object_auth_confirmed", "info_leak_confirmed",
+              "anomaly_confirmed", "custom_exploit_confirmed")
 NORM = {
     "vulnerable|confirmed": "vulnerable", "vulnerable|not_confirmed": "not_confirmed",
     "confirmed": "vulnerable", "unsafe": "vulnerable", "unauthorized": "vulnerable",
@@ -112,7 +114,9 @@ def build_messages(rec):
             "open_redirect_confirmed": "open_redirect",
             "auth_bypass_confirmed": "auth_bypass", "jwt_weak_confirmed": "jwt_weak",
             "idor_confirmed": "idor", "mass_assignment_confirmed": "mass_assignment",
-            "cmd_injection_confirmed": "command_injection"}[hit]
+            "cmd_injection_confirmed": "command_injection",
+            "broken_object_auth_confirmed": "broken_object_auth", "info_leak_confirmed": "info_leak",
+            "anomaly_confirmed": "anomaly", "custom_exploit_confirmed": "custom_exploit"}[hit]
     else:
         raw = (m.get("verdict") or "").strip()
         verdict = NORM.get(raw, raw)
@@ -147,6 +151,10 @@ def build_messages(rec):
                     "mass_assignment": "The server accepted a forbidden privileged field, confirming mass assignment.",
                     "idor": "Multiple objects were readable without authorization, confirming IDOR.",
                     "jwt_weak": "The token uses a forgeable algorithm, confirming a weak-JWT flaw.",
+                    "broken_object_auth": "A write/delete to another user's object succeeded with my token, confirming broken object-level authorization.",
+                    "info_leak": "The response exposed multiple users' secrets/passwords, confirming sensitive data exposure.",
+                    "anomaly": "A payload caused a large reproducible deviation vs baseline, revealing a new attack vector.",
+                    "custom_exploit": "My custom exploit printed a concrete artefact (command output / token / leaked creds), confirming the flaw.",
                     "open_redirect": "The Location header redirected to an external host, confirming open redirect."}
             analysis = desc.get(vuln_class, "A tool flag confirmed the vulnerability by evidence.")
         else:
