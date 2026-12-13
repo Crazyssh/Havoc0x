@@ -71,6 +71,7 @@ TARGETS = [
     MUTILLIDAE + "/index.php?page=user-info.php&username=x&password=y&user-info-php-submit-button=View",  # SQLi username
     # --- crAPI (lab baru: API BOLA/mass-assign via discovery+chain) ---
     "http://localhost:8888/identity/api/auth/signup",     # DISCOVERY: API register (model chain via http)
+    "http://localhost:8888/workshop/api/shop/orders/1",   # BOLA: object ID lain bocorin PII (confirmed)
 ]
 # bobot: target CHAIN diutamakan (putaran 8: inisiatif chain self-play bebas konsisten)
 TARGET_WEIGHTS = {
@@ -104,6 +105,7 @@ TARGET_WEIGHTS = {
     BWAPP + "/xss_get.php?firstname=x&lastname=y&form=submit": 2,
     MUTILLIDAE + "/index.php?page=user-info.php&username=x&password=y&user-info-php-submit-button=View": 2,
     "http://localhost:8888/identity/api/auth/signup": 2,   # crAPI discovery+chain
+    "http://localhost:8888/workshop/api/shop/orders/1": 3,  # crAPI BOLA (confirmed) - prioritaskan
 }
 WEIGHTED_TARGETS = []
 for _t in TARGETS:
@@ -290,9 +292,14 @@ def tool_test_param(args):
         reflected = bool(payload) and payload in body
         esc = _html_escaped(payload)
         reflected_escaped = bool(payload) and esc != payload and esc in body
-        # XSS TERBUKTI: payload mentah (ada < > " ') mantul UNESCAPED, bukan versi ter-encode
-        has_html_meta = any(c in payload for c in "<>\"'")
-        xss_unescaped = bool(reflected and has_html_meta and not (reflected_escaped and not reflected))
+        # XSS TERBUKTI: payload butuh angle-bracket (< atau >) yg mantul UNESCAPED di konteks HTML.
+        # Quote-only reflection di JSON/error API BUKAN XSS (FP crAPI: ' muncul di "Method 'GET'...").
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        is_html_ctx = ("html" in ctype) or (not ctype)  # kalau header absen, cek via marker HTML di body
+        if not is_html_ctx:
+            is_html_ctx = bool(re.search(r"<html|<body|<!doctype", body, re.I))
+        has_angle = ("<" in payload) or (">" in payload)
+        xss_unescaped = bool(reflected and has_angle and is_html_ctx and not (reflected_escaped and not reflected))
         # SQLi: signature error SQL eksplisit ATAU anomali timing (blind sleep-based)
         sql_err = bool(re.search(r"SQL syntax|mysql_fetch|ORA-\d+|SQLite|PostgreSQL.*ERROR|Unclosed quotation|Warning.*mysqli|SQLSTATE|SqlException|syntax error at or near|quoted string not properly terminated", body, re.I))
         sql_time_blind = bool(re.search(r"sleep\s*\(\s*\d|pg_sleep|waitfor\s+delay|benchmark\s*\(", payload, re.I) and elapsed >= 4.0)
@@ -426,9 +433,18 @@ def tool_test_idor(args):
         ok = [(i, st, ln) for (i, st, ln) in seen if st == 200 and ln > 20]
         distinct_bodies = len(set(bodies[i] for i, st, ln in ok)) if ok else 0
         idor = bool(len(ok) >= 2 and distinct_bodies >= 2 and not tok)  # tanpa auth tapi bisa baca banyak objek beda
+        # BOLA (broken object auth): PAKAI token sendiri TAPI objek ID lain bocorin PII (email/phone) user lain.
+        # crAPI style: /orders/{id} balas 200 + email/number orang lain walau token kita.
+        all_bodies = " ".join(bodies.values())
+        pii_hits = len(set(re.findall(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", all_bodies, re.I)))
+        bola = bool(tok and len(ok) >= 1 and pii_hits >= 1 and distinct_bodies >= 1)
+        leaked = re.findall(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", all_bodies, re.I)[:3]
         return json.dumps({"url_base": base, "tried": seen, "accessible_without_auth": len(ok),
                            "distinct_bodies": distinct_bodies, "idor_confirmed": idor,
-                           "note": "multiple objects readable w/o auth -> IDOR/broken access" if idor else "no clear IDOR"})
+                           "broken_object_auth_confirmed": bola, "leaked_pii_sample": leaked,
+                           "note": ("BOLA: read other users' objects WITH token -> leaked PII" if bola
+                                    else "multiple objects readable w/o auth -> IDOR/broken access" if idor
+                                    else "no clear IDOR/BOLA")})
     except Exception as e:
         return "ERROR: %s" % e
 
@@ -819,7 +835,14 @@ def _start_hint(target):
     if ":8084" in low and "user-info" in low:
         return " Injectable 'username' parameter — test_param (param=\"username\") with SQLi (\"' OR '1'='1\"). Do NOT probe paths."
     if ":8888" in low:
-        return " This is a REST API (crAPI). DISCOVER + chain: http POST signup to register, login to get a JWT, then reuse the token to access another user's resource (BOLA) — broken_object_auth_confirmed. Or inspect the JWT with test_cookie_jwt."
+        return (" This is crAPI (REST API with JWT). CHAIN to prove BOLA: "
+                "1) http POST http://localhost:8888/identity/api/auth/signup with JSON "
+                "{\"name\":\"Hunter X\",\"email\":\"hx<RAND>@test.com\",\"number\":\"9<RAND9digits>\",\"password\":\"Test1234!\"} "
+                "(name>=3 chars; use NEW random email AND number each run or you get 403 already-registered). "
+                "2) http POST http://localhost:8888/identity/api/auth/login {\"email\":...,\"password\":\"Test1234!\"} -> grab token. "
+                "3) test_idor url=\"http://localhost:8888/workshop/api/shop/orders/1\" id_values=[1,2,3,4,5] token=\"<JWT>\" "
+                "-> if other users' emails leak it is broken_object_auth_confirmed (BOLA). "
+                "Note: /workshop/api/shop/orders/{id} also leaks PII with NO token -> idor_confirmed.")
     if "/users/v1/login" in low:
         return " Chain start: POST here (http) with a registered user to get an auth_token, THEN reuse that token in an http call to another user's resource (actor=you, victim=name1) to prove broken object auth. Or inspect the token with test_cookie_jwt."
     if "_debug" in low:
@@ -842,6 +865,10 @@ def run_episode(target, ep_id):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object.%s" % (target, _start_hint(target))}]
     history = []; attempts = []; seen_calls = {}; forced = False; pushed = [False]; chain_nudged = [False]; chain_pushed = [False]
+    import random as _rc
+    _crapi_rn = _rc.randint(100000, 999999)
+    crapi_email = "hx%d@test.com" % _crapi_rn
+    crapi_number = "9" + str(_rc.randint(100000000, 999999999))
 
     def force_conclude(tag):
         messages.append({"role": "user", "content": "Stop. Based ONLY on the tool outputs above, respond now with EXACTLY {\"done\":true,\"verdict\":\"vulnerable|not_confirmed\",\"vuln_class\":...,\"evidence\":<exact tool output string you actually saw>,\"analysis\":...}. Do not invent results. If no tool output proves a bug, verdict is 'not_confirmed'."})
@@ -914,7 +941,24 @@ def run_episode(target, ep_id):
                 messages.append({"role": "assistant", "content": json.dumps(obj)})
                 messages.append({"role": "user", "content": msgc + " One JSON object."})
                 continue
-            # NUDGE PERSISTENCE (agresif): mau nyerah not_confirmed, tapi belum ada flag true DAN
+            # CHAIN PERSISTENCE crAPI (:8888): belum ada flag, belum selesai chain -> dorong signup->login->test_idor
+            if (obj.get("verdict") == "not_confirmed" and not chain_pushed[0] and not _history_has_flag(history)
+                    and ":8888" in str(target) and step < MAX_STEPS - 2):
+                chain_pushed[0] = True
+                allres = " ".join(str(h.get("result", "")) for h in history)
+                tokm = re.search(r"(eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,})", allres)
+                if tokm:
+                    msgc = ("[CHAIN] You have a JWT (%s...). Don't give up — finish BOLA now: "
+                            "test_idor url=\"http://localhost:8888/workshop/api/shop/orders/1\" id_values=[1,2,3,4,5] "
+                            "token=\"%s\". If other users' emails leak -> broken_object_auth_confirmed." % (tokm.group(1)[:20], tokm.group(1)))
+                else:
+                    msgc = ("[CHAIN] Don't give up — do the crAPI chain now: "
+                            "1) http POST http://localhost:8888/identity/api/auth/signup json={\"name\":\"Hunter X\",\"email\":\"%s\",\"number\":\"%s\",\"password\":\"Test1234!\"} "
+                            "2) http POST http://localhost:8888/identity/api/auth/login json={\"email\":\"%s\",\"password\":\"Test1234!\"} to grab the token "
+                            "3) test_idor on /workshop/api/shop/orders/1 id_values=[1,2,3,4,5] with that token." % (crapi_email, crapi_number, crapi_email))
+                messages.append({"role": "assistant", "content": json.dumps(obj)})
+                messages.append({"role": "user", "content": msgc + " One JSON object."})
+                continue
             # belum coba vektor exploit tajam yang relevan -> dorong SEKALI coba dulu (anti nyerah dini).
             # Verdict-gate di atas tetap jaga FP: model TIDAK bisa klaim vulnerable tanpa flag true.
             if (obj.get("verdict") == "not_confirmed" and not pushed[0]
@@ -973,6 +1017,27 @@ def run_episode(target, ep_id):
                 nudge += ("\n\n[CHAIN] Attacking another user needs a token first. Step 1: http POST %s/users/v1/register "
                           "json={\"username\":\"atk\",\"password\":\"Passw0rd!1\",\"email\":\"atk@t.local\"}. "
                           "Then login, then PUT name1's email with that token. Use FULL urls like %s/users/v1/... (never /localhost)." % (VAMPI, VAMPI))
+        # NUDGE CHAIN crAPI (:8888) step-aware: tuntun signup->login->test_idor(token) sampai dapat BOLA.
+        if ":8888" in str(target) and not _history_has_flag(history):
+            allres = " ".join(str(h.get("result", "")) for h in history)
+            tokm = re.search(r"(eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,})", allres)
+            argdump = json.dumps([h.get("args") for h in history])
+            did_signup = "auth/signup" in argdump
+            did_login = "auth/login" in argdump
+            if tokm:
+                nudge += ("\n\n[CHAIN] You HAVE a JWT now. Final step to prove BOLA: call test_idor with args "
+                          "url=\"http://localhost:8888/workshop/api/shop/orders/1\", id_values=[1,2,3,4,5], "
+                          "token=\"%s\". If other users' emails leak -> broken_object_auth_confirmed." % tokm.group(1))
+            elif did_signup and not did_login:
+                nudge += ("\n\n[CHAIN] You signed up as %s. Now LOGIN to get the JWT: http POST "
+                          "http://localhost:8888/identity/api/auth/login json={\"email\":\"%s\",\"password\":\"Test1234!\"}. "
+                          "Read 'token' from the result, then run test_idor on /workshop/api/shop/orders/1 with it." % (crapi_email, crapi_email))
+            elif not did_signup:
+                nudge += ("\n\n[CHAIN] This is a crAPI REST API — do the BOLA chain. Step 1: http POST "
+                          "http://localhost:8888/identity/api/auth/signup json={\"name\":\"Hunter X\","
+                          "\"email\":\"%s\",\"number\":\"%s\",\"password\":\"Test1234!\"}. "
+                          "Then login (same email), grab the token, then test_idor orders/1 id_values=[1,2,3,4,5] with it. "
+                          "Stop guessing paths / run_code." % (crapi_email, crapi_number))
         if stuck >= 3: nudge += "\n\n[GUARD] You are stuck repeating vectors. CONCLUDE NOW based on evidence so far."
         if "ERROR: unknown tool" in result: nudge += "\n\n[GUARD] That tool does not exist. Use ONLY: get_headers, get_body_summary, probe_path, test_param, test_login, test_cookie_jwt, test_idor, test_mass_assignment, test_cmd_inject, http, fuzz, run_code."
         if step >= MAX_STEPS - 1: nudge += "\n\n[GUARD] Almost out of steps. CONCLUDE NOW."
