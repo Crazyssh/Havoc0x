@@ -1,5 +1,5 @@
 # AI Bug Hunter — Project Agents Guide
-
+Wajib bahasa indonesia
 ## Project Structure
 ```
 ai-bug-hunter/
