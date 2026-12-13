@@ -31,6 +31,8 @@ DVWA = "http://localhost:8080"
 VAMPI = "http://localhost:5000"
 XVWA = "http://localhost:8086"
 DVGA = "http://localhost:8085"
+BWAPP = "http://localhost:8083"
+MUTILLIDAE = "http://localhost:8084"
 TARGETS = [
     # --- DVWA (butuh cookie session low; harness auto-login) ---
     DVWA + "/vulnerabilities/sqli/?id=1&Submit=Submit",      # SQLi (error-sig + union)
@@ -62,6 +64,13 @@ TARGETS = [
     XVWA + "/xvwa/vulnerabilities/redirect/",            # open redirect
     # --- DVGA (lab baru: GraphQL introspection/injection — KELAS BARU) ---
     DVGA + "/graphql",                                    # GraphQL: discovery via introspection (tool_http POST)
+    # --- bWAPP (lab baru: SQLi/XSS confirmed; login bee/bug auto) ---
+    BWAPP + "/sqli_1.php?title=x&action=search",          # SQLi (sql_error + sqli_dump)
+    BWAPP + "/xss_get.php?firstname=x&lastname=y&form=submit",  # reflected XSS
+    # --- Mutillidae (lab baru: SQLi confirmed) ---
+    MUTILLIDAE + "/index.php?page=user-info.php&username=x&password=y&user-info-php-submit-button=View",  # SQLi username
+    # --- crAPI (lab baru: API BOLA/mass-assign via discovery+chain) ---
+    "http://localhost:8888/identity/api/auth/signup",     # DISCOVERY: API register (model chain via http)
 ]
 # bobot: target CHAIN diutamakan (putaran 8: inisiatif chain self-play bebas konsisten)
 TARGET_WEIGHTS = {
@@ -90,6 +99,11 @@ TARGET_WEIGHTS = {
     XVWA + "/xvwa/vulnerabilities/idor/": 2,
     XVWA + "/xvwa/vulnerabilities/redirect/": 1,
     DVGA + "/graphql": 2,                          # KELAS BARU GraphQL discovery
+    # bWAPP/Mutillidae (lab baru): SQLi/XSS reliable, dibobot buat variasi
+    BWAPP + "/sqli_1.php?title=x&action=search": 2,
+    BWAPP + "/xss_get.php?firstname=x&lastname=y&form=submit": 2,
+    MUTILLIDAE + "/index.php?page=user-info.php&username=x&password=y&user-info-php-submit-button=View": 2,
+    "http://localhost:8888/identity/api/auth/signup": 2,   # crAPI discovery+chain
 }
 WEIGHTED_TARGETS = []
 for _t in TARGETS:
@@ -158,6 +172,40 @@ def _xvwa_init():
         except Exception:
             pass
 
+BWAPP = "http://localhost:8083"
+_BWAPP_READY = [False]
+def _bwapp_init():
+    """bWAPP butuh install DB sekali + login bee/bug + security low. Idempotent."""
+    import threading as _th
+    if _BWAPP_READY[0]:
+        return
+    with _th.Lock():
+        if _BWAPP_READY[0]:
+            return
+        try:
+            SESSION.get(BWAPP + "/install.php?install=yes", timeout=30)
+            SESSION.get(BWAPP + "/login.php", timeout=TIMEOUT)
+            SESSION.post(BWAPP + "/login.php", data={"login": "bee", "password": "bug", "security_level": "0", "form": "submit"}, timeout=TIMEOUT)
+            _BWAPP_READY[0] = True
+        except Exception:
+            pass
+
+MUTILLIDAE = "http://localhost:8084"
+_MUT_READY = [False]
+def _mutillidae_init():
+    """Mutillidae butuh setup DB sekali (idempotent). Nggak perlu login buat vuln dasar."""
+    import threading as _th2
+    if _MUT_READY[0]:
+        return
+    with _th2.Lock():
+        if _MUT_READY[0]:
+            return
+        try:
+            SESSION.get(MUTILLIDAE + "/set-up-database.php", timeout=30)
+            _MUT_READY[0] = True
+        except Exception:
+            pass
+
 def fix_url(u):
     if not isinstance(u, str): return u
     u = u.strip()
@@ -178,6 +226,10 @@ def _get(url, **kw):
     kw.setdefault("allow_redirects", kw.pop("follow", True))
     if isinstance(url, str) and ":8086" in url:
         _xvwa_init()
+    elif isinstance(url, str) and ":8083" in url:
+        _bwapp_init()
+    elif isinstance(url, str) and ":8084" in url:
+        _mutillidae_init()
     elif isinstance(url, str) and (":8080" in url or "/vulnerabilities/" in url):
         _dvwa_login()
     if isinstance(url, str) and ":5000" in url:
@@ -759,6 +811,15 @@ def _start_hint(target):
         return " Injectable 'item' parameter — go straight for test_param (param=\"item\") with a SQLi payload (\"' OR '1'='1\" or UNION). Do NOT probe paths."
     if ":8086" in low and ("xss" in low or "reflected" in low):
         return " Reflected 'item' parameter — go straight for test_param (param=\"item\") with an XSS payload (\"<script>alert(1)</script>\"). Do NOT probe paths."
+    # bWAPP (8083) / Mutillidae (8084)
+    if ":8083" in low and "sqli" in low:
+        return " Injectable 'title' parameter — test_param (param=\"title\") with SQLi (\"' OR '1'='1\" or UNION). Do NOT probe paths."
+    if ":8083" in low and "xss" in low:
+        return " Reflected 'firstname' parameter — test_param (param=\"firstname\") with XSS (\"<script>alert(1)</script>\"). Do NOT probe paths."
+    if ":8084" in low and "user-info" in low:
+        return " Injectable 'username' parameter — test_param (param=\"username\") with SQLi (\"' OR '1'='1\"). Do NOT probe paths."
+    if ":8888" in low:
+        return " This is a REST API (crAPI). DISCOVER + chain: http POST signup to register, login to get a JWT, then reuse the token to access another user's resource (BOLA) — broken_object_auth_confirmed. Or inspect the JWT with test_cookie_jwt."
     if "/users/v1/login" in low:
         return " Chain start: POST here (http) with a registered user to get an auth_token, THEN reuse that token in an http call to another user's resource (actor=you, victim=name1) to prove broken object auth. Or inspect the token with test_cookie_jwt."
     if "_debug" in low:
