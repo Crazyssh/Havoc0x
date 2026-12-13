@@ -17,6 +17,7 @@ ALLOWED_HOSTS = {
     "ginandjuice.shop", "www.ginandjuice.shop",
     "juice-shop.herokuapp.com",
     "zero.webappsecurity.com",
+    "localhost", "127.0.0.1",  # lab lokal Juice Shop (docker port 3000)
 }
 
 WALL_TIMEOUT = 18          # detik

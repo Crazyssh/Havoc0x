@@ -6,14 +6,17 @@ sys.path.insert(0, "/home/ubuntu")
 
 inp = sys.argv[1] if len(sys.argv) > 1 else "/home/ubuntu/smoke.jsonl"
 rows = [json.loads(l) for l in open(inp)]
-VALID = {"get_headers", "get_body_summary", "probe_path", "test_param", "run_code"}
-HARD = ("xss_unescaped_confirmed", "sql_error_signature", "sql_time_blind_confirmed", "open_redirect_confirmed")
+VALID = {"get_headers", "get_body_summary", "probe_path", "test_param",
+         "test_login", "test_cookie_jwt", "test_idor", "test_mass_assignment", "run_code"}
+HARD = ("xss_unescaped_confirmed", "sql_error_signature", "sql_time_blind_confirmed", "open_redirect_confirmed",
+        "auth_bypass_confirmed", "jwt_weak_confirmed", "idor_confirmed", "mass_assignment_confirmed")
 
 n = len(rows)
 verdict_vals = Counter()
 invented = 0; bad_verdict = 0; concluded = 0
 flag_present = 0; flag_read_right = 0; flag_missed = 0
 loops = 0
+flag_by_class = Counter()
 for r in rows:
     tr = r.get("transcript", [])
     steps = [h for h in tr if h.get("tool")]
@@ -41,6 +44,9 @@ for r in rows:
         flag_present += 1
         if v == "vulnerable": flag_read_right += 1
         else: flag_missed += 1
+        for f in HARD:
+            if ('"%s": true' % f) in joined or ('"%s":true' % f) in joined:
+                flag_by_class[f] += 1
 
 print("=== SMOKE TEST MODEL AGENTIC (n=%d) ===" % n)
 print("concluded: %d/%d" % (concluded, n))
@@ -51,6 +57,7 @@ print("kejebak loop (duplikat): %d" % loops)
 print("episode dgn flag tool true: %d" % flag_present)
 print("  -> baca bener (verdict vulnerable): %d" % flag_read_right)
 print("  -> KELEWAT (flag true tp not_confirmed): %d" % flag_missed)
+print("flag per kelas:", dict(flag_by_class))
 # contoh 1 transcript
 if rows:
     r = rows[0]

@@ -20,9 +20,12 @@ Output: agentic_chat.jsonl (satu objek {messages:[...]} per baris).
 """
 import argparse, json, re
 
-VALID_TOOLS = {"get_headers", "get_body_summary", "probe_path", "test_param", "run_code"}
+VALID_TOOLS = {"get_headers", "get_body_summary", "probe_path", "test_param",
+               "test_login", "test_cookie_jwt", "test_idor", "test_mass_assignment", "run_code"}
 HARD_FLAGS = ("xss_unescaped_confirmed", "sql_error_signature",
-              "sql_time_blind_confirmed", "open_redirect_confirmed")
+              "sql_time_blind_confirmed", "open_redirect_confirmed",
+              "auth_bypass_confirmed", "jwt_weak_confirmed",
+              "idor_confirmed", "mass_assignment_confirmed")
 NORM = {
     "vulnerable|confirmed": "vulnerable", "vulnerable|not_confirmed": "not_confirmed",
     "confirmed": "vulnerable", "unsafe": "vulnerable", "unauthorized": "vulnerable",
@@ -104,7 +107,9 @@ def build_messages(rec):
         ev = line_with_flag_true(hit, tool_results) or (m.get("evidence") or hit)
         vuln_class = m.get("vuln_class") or {
             "xss_unescaped_confirmed": "xss", "sql_error_signature": "sqli",
-            "sql_time_blind_confirmed": "sqli", "open_redirect_confirmed": "open_redirect"}[hit]
+            "sql_time_blind_confirmed": "sqli", "open_redirect_confirmed": "open_redirect",
+            "auth_bypass_confirmed": "auth_bypass", "jwt_weak_confirmed": "jwt_weak",
+            "idor_confirmed": "idor", "mass_assignment_confirmed": "mass_assignment"}[hit]
     else:
         raw = (m.get("verdict") or "").strip()
         verdict = NORM.get(raw, raw)

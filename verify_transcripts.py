@@ -21,7 +21,8 @@ Jalan:
 """
 import argparse, json, re
 
-VALID_TOOLS = {"get_headers", "get_body_summary", "probe_path", "test_param", "run_code"}
+VALID_TOOLS = {"get_headers", "get_body_summary", "probe_path", "test_param",
+               "test_login", "test_cookie_jwt", "test_idor", "test_mass_assignment", "run_code"}
 
 def norm(s):
     return re.sub(r"\s+", " ", (s or "")).strip().lower()
@@ -98,7 +99,11 @@ def verify(rec):
         for flag, label in (("xss_unescaped_confirmed", "xss_unescaped"),
                              ("sql_error_signature", "sql_error"),
                              ("sql_time_blind_confirmed", "sql_blind"),
-                             ("open_redirect_confirmed", "open_redirect")):
+                             ("open_redirect_confirmed", "open_redirect"),
+                             ("auth_bypass_confirmed", "auth_bypass"),
+                             ("jwt_weak_confirmed", "jwt_weak"),
+                             ("idor_confirmed", "idor"),
+                             ("mass_assignment_confirmed", "mass_assignment")):
             if ('"%s": true' % flag) in joined or ('"%s":true' % flag) in joined:
                 proven, why = True, label
         # fallback: open_redirect via host check (jaga2 kalau flag absen)
