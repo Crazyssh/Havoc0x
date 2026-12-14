@@ -22,7 +22,7 @@ import argparse, json, re
 
 VALID_TOOLS = {"get_headers", "get_body_summary", "probe_path", "test_param",
                "test_login", "test_cookie_jwt", "test_idor", "test_mass_assignment",
-               "test_cmd_inject", "http", "fuzz", "run_code"}
+               "test_cmd_inject", "test_graphql", "http", "fuzz", "run_code"}
 HARD_FLAGS = ("xss_unescaped_confirmed", "sql_error_signature",
               "sql_time_blind_confirmed", "sqli_dump_confirmed", "open_redirect_confirmed",
               "auth_bypass_confirmed", "jwt_weak_confirmed",
@@ -166,7 +166,13 @@ def build_messages(rec):
     if not good_steps:
         return None, "no_good_steps"
     msgs = [{"role": "system", "content": SYSTEM}]
-    msgs.append({"role": "user", "content": "Target URL: %s\nFind a real vulnerability. Begin." % rec.get("target", "")})
+    _tgt = rec.get("target", "")
+    try:
+        import agentic_selfplay_vllm as _H
+        _hint = _H._start_hint(_tgt) or ""
+    except Exception:
+        _hint = ""
+    msgs.append({"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object.%s" % (_tgt, _hint)})
     for h in good_steps:
         call = {"thought": norm_ws(h.get("thought") or (h.get("model") or {}).get("thought") or ""),
                 "tool": h["tool"], "args": h.get("args", {})}

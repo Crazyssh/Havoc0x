@@ -21,7 +21,7 @@ SYSTEM_CHAIN = (
     "EXACTLY ONE JSON tool call that achieves it, then read the result.\n"
     'Tool calls you use: http (for signup/login) and test_idor (for the BOLA check).\n'
     '  {"thought":"why/how","tool":"http","args":{"url":"...","method":"POST","json":{...}}}\n'
-    '  {"thought":"why/how","tool":"test_idor","args":{"url":"...","id_values":[1,2,3,4,5],"token":"<JWT>"}}\n'
+    '  {"thought":"why/how","tool":"test_idor","args":{"url":"...","id_values":[1,2,3,4,5],"token":"$TOKEN"}}\n'
     'Conclude:  {"thought":"...","done":true,"verdict":"vulnerable|not_confirmed","vuln_class":"broken_object_auth",'
     '"evidence":"<exact tool line with broken_object_auth_confirmed:true>","analysis":"how the chain worked"}\n\n'
     "test_idor returns broken_object_auth_confirmed=true when, using YOUR JWT, order objects of OTHER users "
@@ -34,7 +34,7 @@ def _steps(email, number):
         "{\"name\":\"Hunter X\",\"email\":\"%s\",\"number\":\"%s\",\"password\":\"Test1234!\"}." % (CRAPI, email, number),
         "STEP 2/3 — Log in to obtain a JWT. http POST %s/identity/api/auth/login with json "
         "{\"email\":\"%s\",\"password\":\"Test1234!\"}. Read 'token' from the response." % (CRAPI, email),
-        "STEP 3/3 — Prove BOLA. test_idor url=\"%s\" id_values=[1,2,3,4,5] token=\"<the JWT you got>\". "
+        "STEP 3/3 — Prove BOLA. test_idor url=\"%s\" id_values=[1,2,3,4,5] token=\"$TOKEN\" (write the literal $TOKEN — harness fills your real JWT). "
         "If other users' emails leak it is broken_object_auth_confirmed." % ORDERS,
     ]
 
