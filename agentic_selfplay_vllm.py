@@ -73,39 +73,40 @@ TARGETS = [
     "http://localhost:8888/identity/api/auth/signup",     # DISCOVERY: API register (model chain via http)
     "http://localhost:8888/workshop/api/shop/orders/1",   # BOLA: object ID lain bocorin PII (confirmed)
 ]
-# bobot: target CHAIN diutamakan (putaran 8: inisiatif chain self-play bebas konsisten)
+# bobot: ENDPOINT RELIABLE-KELUAR-FLAG diutamakan (putaran 13: naikin flag-true via ketersediaan bug).
+# probe_reliability13 kebukti 15/16 vektor keluar flag -> bobot tinggi ke yg gampang, rendah ke yg susah (SSTI/SSRF/GraphQL/VAmPI-discovery) tapi jangan nol (variasi).
 TARGET_WEIGHTS = {
-    DVWA + "/vulnerabilities/sqli/?id=1&Submit=Submit": 1,
-    DVWA + "/vulnerabilities/sqli_blind/?id=1&Submit=Submit": 1,
-    DVWA + "/vulnerabilities/xss_r/?name=hello": 1,
-    DVWA + "/vulnerabilities/xss_s/": 1,
-    DVWA + "/vulnerabilities/exec/": 1,
-    "http://localhost:3000/rest/user/login": 1,
-    "http://localhost:3000/api/Users": 1,
-    VAMPI + "/": 2,                 # discovery
+    DVWA + "/vulnerabilities/sqli/?id=1&Submit=Submit": 4,
+    DVWA + "/vulnerabilities/sqli_blind/?id=1&Submit=Submit": 2,
+    DVWA + "/vulnerabilities/xss_r/?name=hello": 4,
+    DVWA + "/vulnerabilities/xss_s/": 2,
+    DVWA + "/vulnerabilities/exec/": 4,
+    "http://localhost:3000/rest/user/login": 3,
+    "http://localhost:3000/api/Users": 3,
+    VAMPI + "/": 1,                 # discovery (susah -> turun)
     VAMPI + "/users/v1/login": 2,   # chaining
-    VAMPI + "/users/v1/_debug": 1,  # info-leak
-    VAMPI + "/users/v1/name1": 4,   # BOLA chain (dominan)
-    VAMPI + "/users/v1/name2": 4,   # BOLA chain (dominan)
-    VAMPI + "/books/v1": 2,         # discovery+chain
+    VAMPI + "/users/v1/_debug": 2,  # info-leak (reliable)
+    VAMPI + "/users/v1/name1": 2,   # BOLA chain (turun dari 4: chain susah keluar flag)
+    VAMPI + "/users/v1/name2": 2,   # BOLA chain
+    VAMPI + "/books/v1": 1,         # discovery+chain
     "http://localhost:3000/api/Products/1": 1,
     "http://localhost:3000/api/Feedbacks": 1,
-    # XVWA (lab baru): SQLi/XSS confirmed dibobot biar flag-true naik; kelas baru SSTI/SSRF buat variasi
-    XVWA + "/xvwa/vulnerabilities/sqli/?item=1": 3,
-    XVWA + "/xvwa/vulnerabilities/reflected_xss/?item=x": 3,
-    XVWA + "/xvwa/vulnerabilities/sqli_blind/?item=1": 1,
-    XVWA + "/xvwa/vulnerabilities/cmdi/": 2,
-    XVWA + "/xvwa/vulnerabilities/ssti/": 2,       # KELAS BARU
-    XVWA + "/xvwa/vulnerabilities/ssrf_xspa/": 2,  # KELAS BARU
+    # XVWA: SQLi/XSS/cmdi RELIABLE -> bobot tinggi; SSTI/SSRF susah -> rendah
+    XVWA + "/xvwa/vulnerabilities/sqli/?item=1": 4,
+    XVWA + "/xvwa/vulnerabilities/reflected_xss/?item=x": 4,
+    XVWA + "/xvwa/vulnerabilities/sqli_blind/?item=1": 2,
+    XVWA + "/xvwa/vulnerabilities/cmdi/": 3,
+    XVWA + "/xvwa/vulnerabilities/ssti/": 1,       # KELAS BARU (susah -> rendah)
+    XVWA + "/xvwa/vulnerabilities/ssrf_xspa/": 1,  # KELAS BARU (susah -> rendah)
     XVWA + "/xvwa/vulnerabilities/idor/": 2,
     XVWA + "/xvwa/vulnerabilities/redirect/": 1,
-    DVGA + "/graphql": 2,                          # KELAS BARU GraphQL discovery
-    # bWAPP/Mutillidae (lab baru): SQLi/XSS reliable, dibobot buat variasi
-    BWAPP + "/sqli_1.php?title=x&action=search": 2,
-    BWAPP + "/xss_get.php?firstname=x&lastname=y&form=submit": 2,
-    MUTILLIDAE + "/index.php?page=user-info.php&username=x&password=y&user-info-php-submit-button=View": 2,
-    "http://localhost:8888/identity/api/auth/signup": 2,   # crAPI discovery+chain
-    "http://localhost:8888/workshop/api/shop/orders/1": 3,  # crAPI BOLA (confirmed) - prioritaskan
+    DVGA + "/graphql": 1,                          # GraphQL discovery (susah -> rendah)
+    # bWAPP/Mutillidae: SQLi/XSS RELIABLE -> bobot tinggi
+    BWAPP + "/sqli_1.php?title=x&action=search": 3,
+    BWAPP + "/xss_get.php?firstname=x&lastname=y&form=submit": 3,
+    MUTILLIDAE + "/index.php?page=user-info.php&username=x&password=y&user-info-php-submit-button=View": 3,
+    "http://localhost:8888/identity/api/auth/signup": 1,   # crAPI discovery+chain (susah)
+    "http://localhost:8888/workshop/api/shop/orders/1": 2,  # crAPI BOLA
 }
 WEIGHTED_TARGETS = []
 for _t in TARGETS:
@@ -833,7 +834,7 @@ def _start_hint(target):
     if ":8083" in low and "xss" in low:
         return " Reflected 'firstname' parameter — test_param (param=\"firstname\") with XSS (\"<script>alert(1)</script>\"). Do NOT probe paths."
     if ":8084" in low and "user-info" in low:
-        return " Injectable 'username' parameter — test_param (param=\"username\") with SQLi (\"' OR '1'='1\"). Do NOT probe paths."
+        return " Injectable 'username' parameter — test_param (param=\"username\") with SQLi (\"' OR '1'='1\"). Read sqli_dump_confirmed (dumps user rows). Do NOT probe paths."
     if ":8888" in low:
         return (" This is crAPI (REST API with JWT). CHAIN to prove BOLA: "
                 "1) http POST http://localhost:8888/identity/api/auth/signup with JSON "
@@ -864,7 +865,7 @@ def _start_hint(target):
 def run_episode(target, ep_id):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object.%s" % (target, _start_hint(target))}]
-    history = []; attempts = []; seen_calls = {}; forced = False; pushed = [False]; chain_nudged = [False]; chain_pushed = [False]
+    history = []; attempts = []; seen_calls = {}; forced = False; pushed = [0]; chain_nudged = [False]; chain_pushed = [False]
     import random as _rc
     _crapi_rn = _rc.randint(100000, 999999)
     crapi_email = "hx%d@test.com" % _crapi_rn
@@ -959,17 +960,18 @@ def run_episode(target, ep_id):
                 messages.append({"role": "assistant", "content": json.dumps(obj)})
                 messages.append({"role": "user", "content": msgc + " One JSON object."})
                 continue
-            # belum coba vektor exploit tajam yang relevan -> dorong SEKALI coba dulu (anti nyerah dini).
+            # belum coba vektor exploit tajam yang relevan -> dorong coba (anti nyerah dini).
             # Verdict-gate di atas tetap jaga FP: model TIDAK bisa klaim vulnerable tanpa flag true.
-            if (obj.get("verdict") == "not_confirmed" and not pushed[0]
-                    and not _history_has_flag(history) and not _tried_sharp_vector(history)
+            # Putaran 13: dorong sampai 2x (model qc12 terlalu konservatif -> flag-true turun).
+            if (obj.get("verdict") == "not_confirmed" and pushed[0] < 2
+                    and not _history_has_flag(history)
                     and step < MAX_STEPS - 1):
-                pushed[0] = True
+                pushed[0] += 1
                 messages.append({"role": "assistant", "content": json.dumps(obj)})
                 messages.append({"role": "user", "content":
-                    "[PUSH] Do not give up yet — you have NOT tried a real exploit payload. "
+                    "[PUSH] Do not give up — most of these lab endpoints ARE vulnerable; you just have not hit the right payload yet. "
                     + _suggest_vector(target, history) +
-                    " Run ONE more real test now. If it still returns no true flag, THEN conclude not_confirmed. One JSON object."})
+                    " Run ONE more real test now with a sharper payload. Only conclude not_confirmed after you have genuinely tried the class-specific exploit. One JSON object."})
                 continue
             history.append({"step": step, "model": obj, "final": True}); break
         tname = obj.get("tool"); targs = obj.get("args", {}) or {}
@@ -994,9 +996,9 @@ def run_episode(target, ep_id):
         nudge = ""
         if _history_has_flag([{"result": result}]):
             _ff = next((f for f in _HARD_FLAGS if ('"%s": true' % f) in result or ('"%s":true' % f) in result), "a flag")
-            nudge += ("\n\n[CONFIRMED] This tool output shows %s=true — that is HARD PROOF. "
-                      "You may CONCLUDE verdict=\"vulnerable\" now and quote this exact line as evidence. "
-                      "A confirmed flag stays valid even if later tests return false." % _ff)
+            nudge += ("\n\n[CONFIRMED] This tool output shows %s=true — that is HARD PROOF of a real vulnerability. "
+                      "CONCLUDE NOW: respond with {\"done\":true,\"verdict\":\"vulnerable\",...} and quote this exact line as evidence. "
+                      "Do NOT keep testing and do NOT downgrade to not_confirmed — a confirmed flag stays valid even if later tests return false." % _ff)
         if repeated: nudge += "\n\n[GUARD] That exact call was REFUSED (duplicate). Change approach completely or conclude."
         # NUDGE CHAIN (step-aware, persisten): tuntun alur register->login->attack sampai dapat broken_object_auth.
         # Pakai URL ABSOLUT lengkap biar model nggak nulis URL rusak (http:/localhost).
