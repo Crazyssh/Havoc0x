@@ -685,6 +685,14 @@ def _custom_exploit_evidence(stdout):
         "xss_live_reflected": bool(
             re.search(r"XSS_REFLECTED_RAW param=\S+", s)          # marker kebalik MENTAH (svg atau js-breakout)
         ),
+        # arsenal 8-kelas baru (recon_arsenal) -> marker UNIK, differential/reproducible, anti-FP:
+        "ssti_live": bool(re.search(r"SSTI_CONFIRMED param=\S+ engine=\S+ val=\S+", s)),
+        "sqli_time_blind": bool(re.search(r"SQLI_TIME_BLIND param=\S+ delay=[\d.]+ delay2=[\d.]+ ctrl0=[\d.]+", s)),
+        "nosqli_live": bool(re.search(r"NOSQLI_BOOLEAN param=\S+ ne_len=\d+ eq_len=\d+", s)),
+        "path_traversal_live": bool(re.search(r"PATH_TRAVERSAL param=\S+ pay=.* sig=root:x:0:0", s)),
+        "graphql_live": bool(re.search(r"GRAPHQL_INTROSPECTION_OPEN ep=\S+ types=\[", s)),
+        "jwt_live": bool(re.search(r"JWT_ALG_NONE_ACCEPTED status=\d+ token=", s)),
+        "proto_pollution_live": bool(re.search(r"PROTO_POLLUTION_REFLECTED param=\S+ mark=\S+", s)),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}
 
@@ -1056,6 +1064,8 @@ _CRITIC_FLAGS = ("custom_exploit_confirmed", "info_leak_confirmed", "anomaly_con
 
 # marker seeder DETERMINISTIK (regex unik, diverifikasi harness) -> SKIP critic, udah pasti bukti.
 _DETERMINISTIC_MARKERS = ("XSS_REFLECTED_RAW param=", "SQLI_ERROR param=", "SQLI_BOOLEAN param=",
+                          "SQLI_TIME_BLIND param=", "NOSQLI_BOOLEAN param=", "PATH_TRAVERSAL param=",
+                          "GRAPHQL_INTROSPECTION_OPEN ep=", "JWT_ALG_NONE_ACCEPTED", "PROTO_POLLUTION_REFLECTED param=",
                           "MASS_ASSIGNMENT_CONFIRMED", "GRAPHQL_INTROSPECTION_OPEN", "SSTI_CONFIRMED")
 def _critic_evidence_line(history):
     """Ambil potongan stdout yang MEMBUAT salah satu _CRITIC_FLAGS true. None kalau nggak ada / marker deterministik (skip critic)."""
