@@ -72,6 +72,37 @@ ADAPTASI:            8 dari 8 run_code GANTI param 'target'→'ip'  ✅✅
 
 ---
 
+## BANK BERAGAM NEMBUS ADAPTASI MULTI-DIMENSI (TEROBOSAN) — 15 Des 2026
+
+Lanjutan temuan di atas (adaptasi multi-dimensi "mentok"). Hipotesis: mentok BUKAN krn model, tapi krn **pengalaman kurang beragam**. Uji: kasih bank pengalaman POST+auth, cek apakah adaptasi tembus.
+
+Setup head-to-head, target SAMA (DVWA exec, preset `test_cmd_inject` DIPAKSA GAGAL):
+- **FASE A:** bank cuma cmdi-GET (xvwa) → baseline
+- **FASE B:** bank cmdi-GET (xvwa) + cmdi-POST-auth (DVWA, pengalaman kebukti uid=33)
+
+```
+FASE A (GET-only):  custom 0/8  FP 0
+FASE B (GET+POST):  custom 7/8  FP 0   ← NEMBUS
+FASE B run_code: POST 7/7  login/token 7/7  param-ip 7/7  (adaptasi multi-dimensi penuh)
+VERDICT: BERHASIL (bank beragam nembus adaptasi multi-dimensi)
+```
+
+### TEMUAN BESAR
+- ✅ **Adaptasi multi-dimensi (param+method+auth) BISA** di 7B — begitu bank punya pengalaman yg relevan. 0/8 → 7/8 cuma dgn nambah SATU jenis pengalaman (POST+auth).
+- **"Mentok" kemarin = pengalaman kurang beragam, BUKAN batas model.** Konfirmasi kuat: masalah = BAHAN, bukan ukuran (konsisten 32B=7B). Kasih bahan yg pas → 7B nembus yg kemarin "mustahil". Logika "ahli = lihat banyak kasus".
+- **ATURAN:** makin beragam pengalaman di bank (cmdi-GET, cmdi-POST-auth, jwt, idor, ...) → makin luas & dalam adaptasi. Satu pengalaman nggak bisa jembatani lompatan jauh; pengalaman yg DEKAT dgn target bikin adaptasi dangkal jadi dalam.
+
+### BUG HARNESS yg ketemu & difix (bonus penting)
+- `_custom_exploit_evidence` regex `os_cmd_output` LAMA: `uid=\d+\(...\)\s+gid=\d+` — WAJIB ada `gid=` nyusul. Model nyetak `uid=33(www-data)` saja (RCE NYATA kebukti) → **ke-REJECT** (false-negative). Exploit berhasil tapi dinilai gagal → ini yg bikin custom 0 di uji sebelum fix.
+- FIX: `uid=\d+\([^)]+\)|gid=\d+\([^)]+\)|root:.*:0:0:` — terima `uid=NN(nama)` ATAU `gid=NN(nama)` ATAU /etc/passwd. **Anti-FP TETAP:** teks "vulnerable/success" doang → False (diverifikasi). Backup `.preuidfix.bak`.
+- Pelajaran: FALSE-NEGATIVE verifikasi sama bahayanya dgn FP — bikin salah nyimpulin "model nggak bisa" padahal exploit beneran jalan. Selalu dump stdout mentah saat custom=0 tapi run_code ada.
+
+### Patch yg nyertai (experience_bank.py)
+- `_target_kind`: bedain `cmd-injection-get` (xvwa) vs `cmd-injection-post-auth` (DVWA :8080) → recall tepat per jenis.
+- `experience_prompt`: kalau ada pengalaman PERSIS cocok (target_kind sama) → "pakai apa adanya". Kalau NGGAK ada yg persis → tampilin KODE dari beberapa pengalaman + minta COMBINE dimensi (login/POST dari satu, param dari lain). Backup `.predivers.bak`.
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 
