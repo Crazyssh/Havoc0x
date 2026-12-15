@@ -1,0 +1,59 @@
+# LESSONS qc21 Bank-Pengalaman — AI Nyipta/Nyelesaiin dari PENGALAMAN (bug+tool lama)
+
+**Tanggal:** 15 Desember 2026
+**Insight user:** "Nyipta bug baru & tools baru itu dari PENGALAMAN liat bug lama & tools lama." — BENAR & terbukti jalan.
+**Hasil:** Bank-pengalaman BERHASIL. AI simpan exploit yg kebukti → recall → pakai di target lagi lebih efektif. FASE B (7/8) > FASE A (4/8), FP 0.
+
+---
+
+## Konsep
+- "Nyipta dari NOL" = mentok (bukan ukuran: 7B=32B=0%; bukan training: SFT+RL gagal). LLM = rakit-ulang dari yg ADA.
+- "Nyipta dari PENGALAMAN" = MUNGKIN (ada bahan buat di-reasoning). Reasoning butuh bahan; pengalaman = bahannya.
+- Ini Level 1 yg benar (varian/recall/adaptasi), BUKAN Level 2 (vuln-class dari nol = di luar jangkauan LLM manapun).
+
+## Yang dibikin
+- `experience_bank.py`: `exp_save/exp_load/exp_recall` (match sederhana by target_kind+vuln_class, no-dep) + `harvest_from_history` (panen exploit kebukti) + `experience_prompt` (suntik pengalaman ke prompt).
+- Patch `agentic_selfplay_vllm.py`: import `_EXP`, panen di akhir `run_episode`, recall di loop nudge (prioritas: exp ON → seeder OFF).
+- Rollout f5 juga panggil panen+recall (buat smoke via transformers, vLLM rusak).
+- `experience_bank.json`: file append-only, cuma exploit dgn artefak NYATA.
+
+## HASIL SMOKE (siklus FASE A isi → FASE B pakai)
+```
+Percobaan 1 (konflik): FASE A cmdi 7/8 → FASE B 0/8  GAGAL (seeder+exp barengan, kontradiktif)
+Percobaan 2 (prioritas+mutasi): FASE B 1/8  GAGAL (framing "mutasi" bikin model UBAH param yg bener → rusak)
+Percobaan 3 (pakai-apa-adanya): FASE A 4/8 → FASE B 7/8  BERHASIL (bank dipakai efektif, FP 0)
+```
+Spot-check FASE B: model pakai exploit dari pengalaman (param 'target' apa adanya) → uid=33(www-data) nyata → custom TRUE.
+
+---
+
+## PELAJARAN UTAMA
+
+### 1. "Dari pengalaman" ≠ selalu "MUTASI" — ini kesalahan desain terbesar
+- Buat target SAMA/mirip → RECALL apa adanya (pakai kode lama) = efektif. Itu JUGA "nyipta" (AI inget+terapkan solusi).
+- "Mutasi/adaptasi" cuma perlu buat target BEDA. MAKSA mutasi di target sama = RACUN (model UBAH param 'target'→'cmd' yg udah bener → rusak, kebukti percobaan 2: 1/8).
+- FIX: framing "PAKAI kode ini apa adanya DULU; adaptasi HANYA kalau gagal (tried_code)". Mutasi jadi FALLBACK, bukan perintah awal.
+
+### 2. BANK & SEEDER jangan barengan (konflik)
+- Dua-dua muncul → prompt kontradiktif (seeder "pakai skeleton", exp "mutasi") → model bingung, balik ke preset yg gagal (percobaan 1: 0/8).
+- FIX: prioritas — kalau bank punya recall relevan → exp ON, seeder OFF. Bank kosong-relevan → seeder bootstrap.
+
+### 3. Bank butuh KODE (actionable), bukan cuma ringkasan
+- Simpan `code` exploit lengkap yg kebukti. experience_prompt kasih kode itu ke model buat dijalanin. Ringkasan teknik doang nggak cukup (model nebak ulang → salah).
+
+### 4. By-evidence terjaga: FP 0 di SEMUA percobaan
+- Cuma exploit dgn artefak NYATA (`_custom_exploit_evidence`) masuk bank. Model tetap eksekusi nyata. Bank nggak bikin halusinasi.
+
+### 5. Siklus TUMBUH kerja
+- panen (FASE A) → recall (FASE B) → pakai lebih efektif. Makin banyak scan, bank makin kaya, AI makin cepat nyelesaiin target serupa. Ini "belajar dari pengalaman" dalam arti praktis.
+
+---
+
+## KEAMANAN (dipertahankan)
+- Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
+
+## STATUS AKHIR
+- Bank-pengalaman jadi FITUR SCAN: AI nyimpen+pakai pengalaman exploit sendiri. Juara model TETAP 7B(qc21_rl_f2)+seeder+bank.
+- File: `experience_bank.py`, `experience_bank.json` (runtime), patch `agentic_selfplay_vllm.py`. Backup `.prebank.bak` di B200.
+- **Batas jujur:** ini RECALL+adaptasi dari pengalaman (Level 1), BUKAN nyipta vuln-class baru dari nol (Level 2, di luar jangkauan). Tapi ini yg user maksud & yg berguna buat scanner.
+- **Lanjut opsional:** uji NYIPTA beneran (target BEDA dari bank → adaptasi, bukan recall); tambah kelas; integrasi scan.py produksi.

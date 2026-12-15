@@ -1,0 +1,173 @@
+# -*- coding: utf-8 -*-
+"""BANK-PENGALAMAN: AI nyipta bug/tool baru DARI PENGALAMAN (bug+tool lama yg kebukti).
+Bukan dari nol (mentok 7B/32B), tapi rakit-ulang+mutasi dari bahan pengalaman -> Level 1 yg benar.
+By-evidence: cuma exploit dgn artefak NYATA yg masuk bank. Recall = match sederhana (ringan, no-dep)."""
+import os, json, re, time, hashlib
+
+BANK_PATH = os.environ.get("EXP_BANK", "/home/ubuntu/experience_bank.json")
+
+
+def _target_kind(target):
+    """Klasifikasi kasar target -> buat match recall."""
+    t = str(target).lower()
+    if "/cmdi" in t or "/exec" in t or "cmd" in t:
+        return "cmd-injection-form"
+    if "_debug" in t:
+        return "debug-endpoint-leak"
+    if ":8888" in t or "crapi" in t:
+        return "rest-api-jwt-bola"
+    if "/users/v1" in t or "/graphql" in t or "/api/" in t:
+        return "rest-api"
+    if "sqli" in t or "id=" in t or "item=" in t:
+        return "sqli-param"
+    if "login" in t:
+        return "auth-login"
+    return "generic-web"
+
+
+def exp_load():
+    try:
+        with open(BANK_PATH) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _save_all(entries):
+    tmp = BANK_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(entries, f, indent=1)
+    os.replace(tmp, BANK_PATH)
+
+
+def exp_save(vuln_class, target_kind, technique, code, artefact_kind):
+    """Simpan 1 pengalaman yg KEBUKTI. Dedup by (vuln_class+technique hash). Return True kalau baru."""
+    code = (code or "")[:1500]
+    technique = (technique or "")[:200]
+    sig = hashlib.md5(("%s|%s|%s" % (vuln_class, target_kind, technique)).encode()).hexdigest()[:12]
+    entries = exp_load()
+    if any(e.get("sig") == sig for e in entries):
+        return False  # udah ada, skip
+    entries.append({
+        "sig": sig, "vuln_class": vuln_class, "target_kind": target_kind,
+        "technique": technique, "code": code, "artefact_kind": artefact_kind,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+    _save_all(entries)
+    return True
+
+
+def exp_recall(target, vuln_hint=None, k=3):
+    """Ambil k pengalaman paling relevan (match sederhana: target_kind + vuln_hint).
+    Skor: +2 target_kind sama, +1 vuln_class match hint, +0.5 keyword cocok. Terbaru menang kalau seri."""
+    entries = exp_load()
+    if not entries:
+        return []
+    tk = _target_kind(target)
+    th = str(target).lower()
+    scored = []
+    for e in entries:
+        s = 0.0
+        if e.get("target_kind") == tk:
+            s += 2.0
+        if vuln_hint and vuln_hint in (e.get("vuln_class", "")):
+            s += 1.0
+        vc = e.get("vuln_class", "")
+        if vc and vc in th:
+            s += 0.5
+        scored.append((s, e))
+    scored.sort(key=lambda x: (x[0], x[1].get("ts", "")), reverse=True)
+    # ambil yg skor > 0 (ada relevansi), max k
+    out = [e for s, e in scored if s > 0][:k]
+    return out
+
+
+# ---- EKSTRAK pengalaman dari history episode (buat PANEN) ----
+def harvest_from_history(target, history, custom_evidence_fn, flag_fn):
+    """Kalau episode punya bukti nyata dari run_code / rantai tool -> ekstrak pengalaman.
+    Return list entry tersimpan (yg baru). custom_evidence_fn & flag_fn dari harness."""
+    saved = []
+    tk = _target_kind(target)
+    # 1) run_code yg berhasil (custom_exploit_confirmed)
+    for h in history:
+        if h.get("tool") != "run_code":
+            continue
+        res = str(h.get("result", ""))
+        if '"custom_exploit_confirmed": true' in res or '"custom_exploit_confirmed":true' in res:
+            code = (h.get("args") or {}).get("code", "")
+            # tebak artefak kind dari result
+            ak = "unknown"
+            for k in ("os_cmd_output", "jwt_token", "leaked_creds", "passwd_file"):
+                if k in res:
+                    ak = k; break
+            # vuln_class dari target_kind
+            vc = {"cmd-injection-form": "cmdi", "debug-endpoint-leak": "idor-leak",
+                  "rest-api-jwt-bola": "jwt-bola", "rest-api": "idor",
+                  "sqli-param": "sqli", "auth-login": "auth"}.get(tk, "custom")
+            tech = _summarize_code(code)
+            if exp_save(vc, tk, tech, code, ak):
+                saved.append((vc, tech))
+    # 2) rantai tool yg hasilkan broken_object_auth (chaining) -> simpan sbg pengalaman langkah
+    allres = " ".join(str(h.get("result", "")) for h in history)
+    if '"broken_object_auth_confirmed": true' in allres or '"broken_object_auth_confirmed":true' in allres:
+        steps = [(h.get("tool"), (h.get("args") or {})) for h in history if h.get("tool")]
+        tech = "chain: " + " -> ".join(t for t, _ in steps if t)[:180]
+        code = json.dumps(steps)[:1500]
+        if exp_save("chain-bola", tk, tech, code, "broken_object_auth"):
+            saved.append(("chain-bola", tech))
+    return saved
+
+
+def _summarize_code(code):
+    """Ringkas kode exploit jadi 1 kalimat teknik (buat technique field + recall display)."""
+    c = (code or "").lower()
+    bits = []
+    if "requests.get" in c: bits.append("GET")
+    if "requests.post" in c: bits.append("POST")
+    if "jwt" in c: bits.append("JWT-forge")
+    if "; id" in c or ";id" in c or "$(id)" in c or "| id" in c: bits.append("cmd-inject ;id")
+    if "_debug" in c: bits.append("/_debug leak")
+    if "for " in c and "range" in c: bits.append("id-loop")
+    if "uid=" in c: bits.append("parse uid=")
+    m = re.search(r'params=\{"([^"]+)"', code or "")
+    if m: bits.append("param '%s'" % m.group(1))
+    return ", ".join(bits) or "custom exploit"
+
+
+def experience_prompt(target, history, flag_fn):
+    """Suntik PENGALAMAN relevan (TERMASUK kode yg berhasil) ke prompt.
+    Framing: TERAPKAN pengalaman; kalau target beda, ADAPTASI. Bukan 'jangan copy' (itu bikin model ngehindar
+    solusi yg bener buat target sama). Return string buat nudge. Kosong kalau udah ada flag / bank kosong-relevan."""
+    if flag_fn(history):
+        return ""
+    recalled = exp_recall(target, k=2)
+    if not recalled:
+        return ""  # bank belum punya pengalaman relevan -> biar seeder yg jalan (bootstrap)
+    top = recalled[0]
+    code = top.get("code", "")
+    # bersihin code (buat chain entry yg isinya JSON steps, jangan ditaruh sbg python)
+    is_code = ("import " in code or "requests." in code)
+    lines = []
+    for i, e in enumerate(recalled, 1):
+        lines.append("  %d) [%s, %s] %s -> %s" % (
+            i, e.get("vuln_class"), e.get("target_kind"), e.get("technique"), e.get("artefact_kind")))
+    body = "\n".join(lines)
+    out = ("\n\n[EXPERIENCE] You solved SIMILAR targets before. Past exploits that WORKED:\n" + body + "\n")
+    if is_code:
+        # tried_code: kalau model udah coba run_code tapi gagal -> baru dorong adaptasi. Default: PAKAI APA ADANYA.
+        tried = any(h.get("tool") == "run_code" for h in history)
+        if not tried:
+            out += ("RUN this exact exploit with run_code FIRST — it worked on a matching target, use it AS-IS "
+                    "(same param, method, path). Do NOT change anything yet:\n"
+                    "```\n" + code[:900] + "\n```\n"
+                    "A real printed artefact (uid=/JWT/leaked creds) = custom_exploit_confirmed.")
+        else:
+            out += ("Your run_code did not print an artefact. The proven exploit is below — compare: maybe you changed "
+                    "the param name/method. Re-run it CLOSER to the original, OR if this target truly differs, adapt "
+                    "ONLY the one thing that differs (param/path/encoding):\n"
+                    "```\n" + code[:900] + "\n```\n"
+                    "A real printed artefact = custom_exploit_confirmed. 'vulnerable' proves NOTHING.")
+    else:
+        out += ("Reproduce these proven steps with the right tools; chain them to reach the artefact. "
+                "A real flag = confirmed.")
+    return out

@@ -313,8 +313,30 @@ def rollout_group(model, tok, target, group, max_steps=8, temperature=1.0):
                           "Do NOT keep testing and do NOT downgrade.")
             # [CHAIN] nudge step-aware (replika harness) — tuntun chaining register->login->PUT / signup->login->idor
             nudge += _chain_nudge(target, c["history"])
+            # PRIORITAS: kalau bank punya pengalaman relevan -> pakai EXPERIENCE (seeder OFF, hindari konflik).
+            # Kalau bank kosong-relevan -> seeder bootstrap.
+            exp_txt = ""
+            try:
+                if getattr(A, "_EXP", None) is not None:
+                    exp_txt = A._EXP.experience_prompt(target, c["history"], A._history_has_flag)
+            except Exception:
+                exp_txt = ""
+            if exp_txt:
+                nudge += exp_txt
+            else:
+                try:
+                    nudge += A._exploit_seeder(target, c["history"])
+                except Exception:
+                    pass
             c["messages"].append({"role": "user", "content": "TOOL RESULT:\n" + result[:1500] + nudge + "\n\nNext JSON object."})
     tok.padding_side = "right"
+    # PANEN pengalaman: simpan exploit yg kebukti kerja ke bank (biar bisa dipakai nyipta lain kali)
+    try:
+        if getattr(A, "_EXP", None) is not None:
+            for c in convs:
+                A._EXP.harvest_from_history(target, c["history"], A._custom_exploit_evidence, A._history_has_flag)
+    except Exception:
+        pass
     return [(c["history"], c["steps_io"]) for c in convs]
 
 

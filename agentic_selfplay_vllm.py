@@ -639,6 +639,12 @@ def tool_fuzz(args):
     except Exception as e:
         return "ERROR: %s" % e
 
+try:
+    import experience_bank as _EXP
+except Exception:
+    _EXP = None
+
+
 def _custom_exploit_evidence(stdout):
     """Verifikasi HARNESS (bukan model) apakah stdout exploit buatan model berisi BUKTI NYATA.
     Anti-FP: model print 'vulnerable'/'success' doang TIDAK dihitung. Harus ada artefak konkret:
@@ -1158,12 +1164,22 @@ def run_episode(target, ep_id):
                           "Stop guessing paths / run_code." % (crapi_email, crapi_number))
         if stuck >= 3: nudge += "\n\n[GUARD] You are stuck repeating vectors. CONCLUDE NOW based on evidence so far."
         nudge += _exploit_seeder(target, history)   # SEEDER exploit canggih (cmdi dulu)
+        if _EXP is not None:
+            try:
+                nudge += _EXP.experience_prompt(target, history, _history_has_flag)
+            except Exception:
+                pass
         if "ERROR: unknown tool" in result: nudge += "\n\n[GUARD] That tool does not exist. Use ONLY: get_headers, get_body_summary, probe_path, test_param, test_login, test_cookie_jwt, test_idor, test_mass_assignment, test_cmd_inject, test_graphql, http, fuzz, run_code."
         if step >= MAX_STEPS - 1: nudge += "\n\n[GUARD] Almost out of steps. CONCLUDE NOW."
         elif len(attempts) >= 3: nudge += "\n\n[attempts:\n" + "\n".join("- " + a for a in attempts[-5:]) + "\nSwitch vuln class, try run_code, or conclude.]"
         messages.append({"role": "user", "content": "TOOL RESULT:\n%s%s\n\nNext JSON object." % (result[:1500], nudge)})
     else:
         forced = True; force_conclude("exhaust")
+    if _EXP is not None:
+        try:
+            _EXP.harvest_from_history(target, history, _custom_exploit_evidence, _history_has_flag)
+        except Exception:
+            pass
     is_chain, chain_ev = _detect_chain(history)
     distinct_flags = sorted(set(f for h in history for f in _flags_in(str(h.get("result", "")))))
     return {"episode": ep_id, "target": target, "steps": len(history), "forced_conclusion": forced,
