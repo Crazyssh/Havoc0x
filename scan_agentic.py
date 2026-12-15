@@ -104,6 +104,9 @@ def main():
                     help="(DEMO/uji) matiin preset tool yg auto-flag, koma-pisah (mis. test_cmd_inject,test_param). "
                          "Biar model KEPAKSA nulis exploit sendiri via run_code -> buktiin recall+panen bank jalan. "
                          "JANGAN dipakai di scan produksi biasa (preset = jalan tercepat yg kebukti).")
+    ap.add_argument("--live-mode", action="store_true",
+                    help="MODE TARGET ASING: hapus TOTAL preset injeksi -> AI wajib run_code seeder. "
+                         "Buat target asing/internet yg preset-nya nggak cocok. JANGAN buat lab lokal.")
     args = ap.parse_args()
 
     os.environ["EXP_BANK"] = args.bank  # dibaca experience_bank sebelum import
@@ -123,6 +126,24 @@ def main():
     print("[scan-agentic] load model %s (+adapter %s)" % (args.base, args.adapter), flush=True)
     model, tok = _load_model(args.base, args.adapter)
     _install_local_chat(A, model, tok)
+
+    # MODE LIVE-ASING: hapus TOTAL preset injeksi dari TOOLS (jadi unknown-tool) + override instruksi
+    # -> AI nggak punya pilihan selain run_code seeder. Buat target asing yg preset-nya nggak cocok.
+    # Lab lokal JANGAN pakai ini (preset lokal masih berguna). Opt-in via flag.
+    if getattr(args, "live_mode", False):
+        PRESET_KILL = ["test_param", "test_cmd_inject", "test_graphql", "test_idor",
+                       "test_mass_assignment", "test_login", "test_cookie_jwt"]
+        for name in PRESET_KILL:
+            A.TOOLS.pop(name, None)
+        # override: tambah instruksi di SYSTEM biar AI tau cuma recon + run_code
+        A.SYSTEM = A.SYSTEM + (
+            "\n\n[LIVE-ASING MODE] This is an UNKNOWN external target. Preset injection tools "
+            "(test_param, test_cmd_inject, test_idor, test_login, test_cookie_jwt, "
+            "test_mass_assignment, test_graphql) are REMOVED — calling them = unknown tool error. "
+            "Your ONLY attack path is run_code. Workflow: (1) get_body_summary to map params, "
+            "(2) run_code the ready-made [SEEDER-LIVE] exploit block AS-IS to probe those params, "
+            "(3) read the printed artefact (SQLI_*/XSS_REFLECTED_RAW). Do NOT try preset tools.")
+        print("[scan-agentic] MODE LIVE-ASING: preset injeksi DIHAPUS, AI wajib run_code", flush=True)
 
     if args.kill_preset:
         import json as _json
