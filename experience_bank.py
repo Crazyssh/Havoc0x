@@ -10,6 +10,15 @@ BANK_PATH = os.environ.get("EXP_BANK", "/home/ubuntu/experience_bank.json")
 def _target_kind(target):
     """Klasifikasi kasar target -> buat match recall."""
     t = str(target).lower()
+    # NEWCLASS-KIND: kelas baru dicek DULU sebelum aturan generik (:8080/cmdi, /users/v1/rest-api)
+    if "reflected_xss" in t or "xss" in t:
+        return "xss-reflected"
+    if "/graphql" in t:
+        return "graphql-introspect"
+    if "/register" in t:
+        return "mass-assign-register"
+    if "/fi/" in t or "/fi?" in t or "page=" in t or "include" in t:
+        return "lfi-param"
     # SQLI-ORDER-FIX: cek SQLi dulu (DVWA :8080/sqli jangan ketangkep cmdi :8080)
     if "sqli_blind" in t or "blind" in t:
         return "sqli-blind"

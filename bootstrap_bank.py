@@ -37,6 +37,18 @@ SEEDS = [
     ("bola", "rest-api-bola",
      "register->login->PUT /users/v1/<victim>/password->login as victim->victim token (account takeover)",
      "/home/ubuntu/vampi_bola_exp.txt", "jwt_token"),
+    ("xss", "xss-reflected",
+     "GET item param, inject <script>alert(document.cookie)</script>, payload echoed verbatim (sink not encoded)",
+     "/home/ubuntu/xvwa_xss_exp.txt", "xss_reflected"),
+    ("graphql-leak", "graphql-introspect",
+     "POST __schema introspection query, full schema types leaked (info disclosure)",
+     "/home/ubuntu/graphql_introspect_exp.txt", "graphql_schema_leak"),
+    ("mass-assignment", "mass-assign-register",
+     "register with extra field admin=true, login, get admin -> DELETE other user (privilege escalation)",
+     "/home/ubuntu/vampi_massassign_exp.txt", "mass_assignment"),
+    ("lfi", "lfi-param",
+     "login+token+security low, GET fi/?page=/etc/passwd, leak /etc/passwd (local file inclusion)",
+     "/home/ubuntu/dvwa_lfi_exp.txt", "passwd_file"),
 ]
 
 

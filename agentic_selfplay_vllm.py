@@ -660,6 +660,19 @@ def _custom_exploit_evidence(stdout):
             or bool(re.search(r"\b[\w.]+@(?:localhost|127\.0\.0\.1|%|[\w.-]+)\b", s) and re.search(r"\d+\.\d+\.\d+", s))
             or len(re.findall(r"\b[0-9a-f]{32}\b|\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", s, re.I)) >= 2
         ),
+        # kelas baru:
+        "xss_reflected": bool(
+            re.search(r"<script>[^<]*(?:alert\s*\(|document\.cookie|onerror=)[^<]*</script>", s, re.I)
+            or re.search(r"<img[^>]+onerror\s*=\s*[\x27\"]?\s*alert", s, re.I)
+        ),
+        "mass_assignment": bool(
+            re.search(r"MASS_ASSIGNMENT_CONFIRMED", s)
+            and re.search(r"\b(200|204)\b|user deleted|\bdeleted\b|admin.*true", s, re.I)
+        ),
+        "graphql_schema_leak": bool(
+            re.search(r"GRAPHQL_INTROSPECTION_OPEN", s)
+            and len(re.findall(r"[A-Z][A-Za-z0-9_]{2,}(?:Object|Type|Query|Mutation|User|Paste|Owner)", s)) >= 3
+        ),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}
 

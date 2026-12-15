@@ -201,6 +201,32 @@ scan 4 kelas, --kill-preset test_cmd_inject,test_param,test_idor,test_mass_assig
 
 ---
 
+## PERLUAS KELAS BANK 4→8 (sistem SCALABLE) — 15 Des 2026
+
+Arah "agresif+powerful": perluas kelas bank. Tambah 4 kelas baru, tiap exploit diverifikasi kebukti di sandbox dulu.
+Kelas baru: **XSS-reflected** (xvwa, payload <script> echo mentah), **GraphQL-introspect** (:8085, 29 schema types bocor), **mass-assignment** (VAmPI register admin=true → DELETE user lain = priv-esc), **LFI** (DVWA fi/?page=/etc/passwd → root:x:0:0:).
+
+### Yang ditambah
+- Artefak anti-FP baru di `_custom_exploit_evidence`: `xss_reflected` (<script>+alert/cookie/onerror echo), `mass_assignment` (penanda+aksi admin 200/204/deleted), `graphql_schema_leak` (penanda+>=3 schema type). LFI pakai `passwd_file` (udah ada). Semua: teks "vulnerable" doang = False (diverifikasi). Backup `.prenewclass.bak`.
+- `_target_kind` 4 kind baru (xss-reflected/graphql-introspect/mass-assign-register/lfi-param), dicek SEBELUM aturan generik (:8080→cmdi, /users/v1→rest-api) biar nggak ketuker. 8 kelas semua ke-map benar.
+- `bootstrap_bank.py` SEEDS jadi 8 kelas. Hasil: **8/8 kebukti** (mass-assign sempat gagal-verif krn korban kehapus di uji lama → diperbaiki bikin korban sendiri; by-evidence JALAN JUJUR nolak yg nggak kebukti).
+
+### Smoke scan 4 kelas baru (preset mati, model wajib bank, --tries 3)
+```
+XSS:            vulnerable custom=True tries=1
+GraphQL:        vulnerable custom=True tries=1
+mass-assign:    vulnerable custom=True tries=2  (percobaan 1 apes, 2 tembus — coba-ulang kerja)
+LFI:            vulnerable custom=True tries=1
+4/4 vulnerable, 4/4 custom, FP 0, bank 8->12 (tiap sukses dipanen)
+```
+
+### PELAJARAN: sistem bank SCALABLE tanpa training
+- Nambah kelas = (1) verifikasi exploit di sandbox, (2) pola artefak anti-FP, (3) mapping _target_kind + entry bootstrap. **NGGAK perlu training ulang bobot.** 4 kelas naik dalam 1 sesi.
+- Bank total **8 kelas**: cmdi, SQLi, IDOR-leak, BOLA, XSS, GraphQL-leak, mass-assignment, LFI. FP 0 semua.
+- Ini jawaban "agresif+powerful" bagian jangkauan: lipat-dua kelas (4→8) tanpa sentuh model. Tinggal tambah lab/pengalaman buat kelas lain (SSRF, XXE, SSTI, upload, dll) pola sama.
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 
