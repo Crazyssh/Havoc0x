@@ -182,6 +182,21 @@ def experience_prompt(target, history, flag_fn):
     # Recall luas (k=6) lalu bagi: 2 EXPLOIT teratas (senjata) + 2 RECON teratas (jembatan).
     recon_entries = [e for e in recalled_all if str(e.get("vuln_class", "")).startswith("recon-")][:2]
     recalled = [e for e in recalled_all if not str(e.get("vuln_class", "")).startswith("recon-")][:2]
+    # DETEKSI BANK-COCOK: ada exploit recall yg target_kind-nya PERSIS sama target sekarang?
+    # Kalau NGGAK (semua resep dari target LAIN), jgn tempelin mentah -> recon live dulu + adaptasi tech.
+    tk_now0 = _target_kind(target)
+    has_exact_exploit = any(e.get("target_kind") == tk_now0 for e in recalled)
+    # recon LIVE: udah recon target ini (header/body) di history?
+    did_live_recon = any(h.get("tool") in ("get_headers", "get_body_summary", "probe_path")
+                         for h in (history or []))
+    asing_warn = ""
+    if recalled and not has_exact_exploit:
+        asing_warn = ("\n[ASING] WARNING: the proven exploits below are from a DIFFERENT target/stack, "
+                      "NOT this exact one. Do NOT paste them as-is — they will likely fail here. "
+                      + ("FIRST recon THIS live target (get_headers, get_body_summary) to learn its real "
+                         "tech/endpoints/auth, " if not did_live_recon else "")
+                      + "then ADAPT the technique to what THIS target actually exposes (its params, "
+                        "its auth flow, its tech). Reason from THIS target's recon, not from memory.\n")
     recon_bridge = ""
     if recon_entries:
         techs = []
@@ -208,6 +223,7 @@ def experience_prompt(target, history, flag_fn):
     body = "\n".join(lines)
     out = ("\n\n[EXPERIENCE] You solved SIMILAR targets before. Past exploits that WORKED:\n" + body + "\n")
     out += recon_bridge
+    out += asing_warn
     if code_entries:
         exact = [e for e in code_entries if e.get("target_kind") == tk_now]
         tried = any(h.get("tool") == "run_code" for h in history)

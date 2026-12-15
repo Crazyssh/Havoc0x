@@ -1119,6 +1119,12 @@ def run_episode(target, ep_id):
                 continue
             history.append({"step": step, "model": obj, "final": True}); break
         tname = obj.get("tool"); targs = obj.get("args", {}) or {}
+        if not tname:
+            # model lupa field "tool" / kasih null -> jgn crash, minta format bener
+            messages.append({"role": "user", "content":
+                "ERROR: your JSON has no \"tool\" field. Reply ONE JSON object like "
+                "{\"tool\":\"get_headers\",\"args\":{...}} using a valid tool name, or conclude."})
+            continue
         sig = tname + "|" + json.dumps(targs, sort_keys=True)
         seen_calls[sig] = seen_calls.get(sig, 0) + 1
         repeated = seen_calls[sig] >= 2
