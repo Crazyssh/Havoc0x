@@ -62,6 +62,16 @@ def _install_local_chat(A, model, tok):
     A.vllm_chat = local_chat
 
 
+def _milestone(ep):
+    """#8 skor milestone bertahap (0-6) dari transcript, sebelum diringkas."""
+    try:
+        import scan_metrics as _SM
+        sc, nm, _d = _SM.episode_milestone(ep.get("transcript", []))
+        return {"score": sc, "name": nm}
+    except Exception:
+        return {"score": -1, "name": "n/a"}
+
+
 def _summarize(ep):
     """Ambil verdict + flag dari transcript run_episode."""
     final = next((h for h in ep["transcript"] if h.get("final")), None)
@@ -83,6 +93,7 @@ def _summarize(ep):
         "target": ep["target"], "verdict": verdict, "vuln_class": vclass,
         "flags": flags, "chain_confirmed": ep.get("chain_confirmed", False),
         "custom_exploit": custom, "steps": ep["steps"],
+        "milestone": _milestone(ep),
         "critic_rejected": bool(model_obj.get("_critic_rejected")),
         "critic_reason": str(model_obj.get("_critic_reason") or model_obj.get("_critic_accepted") or "")[:160],
         "trace": trace[:12],
