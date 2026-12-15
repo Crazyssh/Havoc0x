@@ -679,11 +679,11 @@ def _custom_exploit_evidence(stdout):
         ),
         # seeder-live web (marker UNIK dari seeder_live -> anti-FP, nggak mungkin kebetulan):
         "sqli_live": bool(
-            re.search(r"SQLI_ERROR param=\S+ sig=\[", s)          # error SQL nyata ke-match signature
-            or re.search(r"SQLI_BOOLEAN param=\S+ dlen=\d+", s)   # beda panjang true/false (boolean-based)
+            re.search(r"SQLI_ERROR param=\S+ sig=\[", s)                          # error SQL ke-match signature
+            or re.search(r"SQLI_BOOLEAN param=\S+ true_len=\d+ false_len=\d+", s)  # boolean-diff (SQLi 'diam')
         ),
         "xss_live_reflected": bool(
-            re.search(r"XSS_REFLECTED_RAW param=\S+", s)          # marker zqxJ9k<svg> kebalik MENTAH
+            re.search(r"XSS_REFLECTED_RAW param=\S+", s)          # marker kebalik MENTAH (svg atau js-breakout)
         ),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}

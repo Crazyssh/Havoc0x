@@ -132,7 +132,9 @@ def main():
                                 "idor_confirmed": False, "broken_object_auth_confirmed": False,
                                 "info_leak_confirmed": False, "mass_assignment_confirmed": False,
                                 "xss_unescaped_confirmed": False, "open_redirect_confirmed": False,
-                                "note": "preset disabled for this run - write your own exploit with run_code"})
+                                "note": "This preset is DISABLED and will ALWAYS return false — do NOT call it again. "
+                                        "STOP using preset tools. Use run_code and RUN the ready-made exploit block "
+                                        "from the [SEEDER-LIVE] section below (copy it AS-IS). That is the only way to get a real artefact."})
         for name in [x.strip() for x in args.kill_preset.split(",") if x.strip()]:
             if name in A.TOOLS:
                 A.TOOLS[name] = _preset_off
