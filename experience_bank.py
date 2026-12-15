@@ -70,6 +70,23 @@ def _save_all(entries):
     os.replace(tmp, BANK_PATH)
 
 
+def _tech_fingerprint(code, vuln_class):
+    """#4 Vul-RAG: 'fingerprint' teknik = kata-kunci stabil dari kode+kelas, buat match kemiripan lintas target_kind."""
+    c = (code or "").lower()
+    toks = set()
+    for kw, tag in [("sleep(", "time-blind"), ("pg_sleep", "time-blind"), ("waitfor", "time-blind"),
+                    ("and '1'='1", "boolean-diff"), ("$ne", "nosql-op"), ("etc/passwd", "path-traversal"),
+                    ("{{7*7}}", "ssti"), ("__proto__", "proto-pollution"), ("alg':'none", "jwt-none"),
+                    ("alg\":\"none", "jwt-none"), ("__schema", "graphql-introspect"), ("onerror=", "xss"),
+                    ("onload=", "xss"), ("alert(", "xss"), ("$(", "cmdi"), (";id", "cmdi"), ("| id", "cmdi"),
+                    ("requests.post", "http-post"), ("requests.get", "http-get"), ("authorization", "auth-header")]:
+        if kw in c:
+            toks.add(tag)
+    if vuln_class:
+        toks.add(vuln_class.split("-")[0])
+    return sorted(toks)
+
+
 def exp_save(vuln_class, target_kind, technique, code, artefact_kind):
     """Simpan 1 pengalaman yg KEBUKTI. Dedup by (vuln_class+technique hash). Return True kalau baru."""
     code = (code or "")[:1500]
@@ -81,6 +98,9 @@ def exp_save(vuln_class, target_kind, technique, code, artefact_kind):
     entries.append({
         "sig": sig, "vuln_class": vuln_class, "target_kind": target_kind,
         "technique": technique, "code": code, "artefact_kind": artefact_kind,
+        # #4 variant-RAG: tech_fingerprint + description (buat recall by-kemiripan, bukan cuma target_kind)
+        "tech_fingerprint": _tech_fingerprint(code, vuln_class),
+        "description": ("%s via %s (%s)" % (vuln_class, technique[:80], artefact_kind)),
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
     })
     _save_all(entries)
@@ -112,6 +132,16 @@ def exp_recall(target, vuln_hint=None, k=3):
             s += 1.0
         if vc and vc in th:
             s += 0.5
+        # #4 variant-RAG: kemiripan tech_fingerprint ke hint/target (nangkep teknik sama walau target_kind beda)
+        fp = e.get("tech_fingerprint") or []
+        if vuln_hint:
+            hint_l = str(vuln_hint).lower()
+            if any(tag in hint_l or hint_l in tag for tag in fp):
+                s += 1.5
+        # keyword deskripsi cocok ke target
+        desc = (e.get("description") or "").lower()
+        if desc and any(w in th for w in desc.split() if len(w) > 4):
+            s += 0.3
         if is_recon:
             s -= 1.0   # recon = jembatan, bukan senjata; biar nggak nenggelamin exploit nyata
         scored.append((s, e))
