@@ -83,6 +83,8 @@ def _summarize(ep):
         "target": ep["target"], "verdict": verdict, "vuln_class": vclass,
         "flags": flags, "chain_confirmed": ep.get("chain_confirmed", False),
         "custom_exploit": custom, "steps": ep["steps"],
+        "critic_rejected": bool(model_obj.get("_critic_rejected")),
+        "critic_reason": str(model_obj.get("_critic_reason") or model_obj.get("_critic_accepted") or "")[:160],
         "trace": trace[:12],
     }
 
@@ -111,7 +113,17 @@ def main():
     ap.add_argument("--no-auto-live", action="store_true",
                     help="Matiin AUTO live-mode (default: non-localhost auto nyala). Pakai kalau mau "
                          "tetap pakai preset walau target non-localhost.")
+    ap.add_argument("--no-critic", action="store_true",
+                    help="Matiin CRITIC-PASS (#1). Default nyala: LLM pass-2 skeptis nolak artefak ambigu "
+                         "(cuma bisa nurunin verdict, nggak nambah FP).")
+    ap.add_argument("--no-task-graph", action="store_true",
+                    help="Matiin TASK-GRAPH gate (#3). Default nyala: maksa recon dulu sebelum exploit "
+                         "param-spesifik (kompensasi planning 7B).")
     args = ap.parse_args()
+    if args.no_critic:
+        os.environ["CRITIC_PASS"] = "0"
+    if args.no_task_graph:
+        os.environ["TASK_GRAPH"] = "0"
 
     os.environ["EXP_BANK"] = args.bank  # dibaca experience_bank sebelum import
 

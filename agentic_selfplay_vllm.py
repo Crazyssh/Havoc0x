@@ -1013,6 +1013,107 @@ def _exploit_seeder(target, history):
     return seed
 
 
+
+
+# ======================= TASK-GRAPH GATE (ide riset #3: PTG/PTT/attack-tree) =======================
+# State machine recon->exploit yg MAKSA urutan (bukan nudge). Kompensasi plafon planning 7B:
+# model kecil suka nembak exploit buta tanpa recon (gap ginandjuice: param salah krn nebak).
+# Gate: sebelum RECON cukup (min 1 get_headers/get_body_summary), tool EXPLOIT di-REFUSE + diarahin recon.
+# Setelah recon -> bebas. Opt-in env TASK_GRAPH (default on). Nggak nyentuh verdict-gate/critic/FP.
+_TASK_GRAPH_ON = os.environ.get("TASK_GRAPH", "1") not in ("0", "", "no", "off")
+_RECON_TOOLS = ("get_headers", "get_body_summary")
+# tool yg butuh konteks recon dulu (nembak target spesifik). run_code DIKECUALIKAN (seeder live-asing
+# sudah recon sendiri di dalam kodenya) spy mode live-asing nggak ketahan.
+_EXPLOIT_NEEDS_RECON = ("test_param", "test_login", "test_cmd_inject", "test_idor",
+                        "test_mass_assignment", "test_cookie_jwt", "test_graphql", "fuzz")
+
+def _did_recon(history):
+    for h in history:
+        if h.get("tool") in _RECON_TOOLS and "ERROR" not in str(h.get("result", ""))[:12]:
+            return True
+    return False
+
+def _task_graph_refuse(tname, history, step):
+    """Return pesan REFUSE kalau fase dilanggar, else None. MAKSA recon sebelum exploit spesifik."""
+    if not _TASK_GRAPH_ON:
+        return None
+    if tname in _EXPLOIT_NEEDS_RECON and not _did_recon(history) and step <= 3:
+        return ("REFUSED [TASK-GRAPH]: recon FIRST. Before attacking a specific parameter you must "
+                "understand the target. Call get_body_summary (to read real input_names + links) OR "
+                "get_headers now, THEN pick your exploit based on what actually exists. "
+                "Attacking a guessed parameter wastes a step.")
+    return None
+# ================================================================================================
+
+# ======================= CRITIC-PASS (ide riset #1: GPTLens/XBOW validators) =======================
+# LLM pass KEDUA berperan SKEPTIS: tugasnya CUMA menolak artefak yang bukan bukti nyata.
+# Cuma bisa MENURUNKAN verdict (vulnerable->not_confirmed), NGGAK PERNAH menaikkan -> mustahil nambah FP.
+# Dipakai HANYA utk flag berbasis-stdout (lebih mungkin ambigu); flag preset deterministik di-skip (udah
+# diverifikasi harness ketat). Error/timeout -> ACCEPT (jangan bikin false-negative gara2 critic mati).
+_CRITIC_ON = os.environ.get("CRITIC_PASS", "1") not in ("0", "", "no", "off")
+# flag yang LAYAK dikritik = yang nilainya dari TEKS stdout run_code (bisa ketipu teks nyasar):
+_CRITIC_FLAGS = ("custom_exploit_confirmed", "info_leak_confirmed", "anomaly_confirmed")
+
+# marker seeder DETERMINISTIK (regex unik, diverifikasi harness) -> SKIP critic, udah pasti bukti.
+_DETERMINISTIC_MARKERS = ("XSS_REFLECTED_RAW param=", "SQLI_ERROR param=", "SQLI_BOOLEAN param=",
+                          "MASS_ASSIGNMENT_CONFIRMED", "GRAPHQL_INTROSPECTION_OPEN", "SSTI_CONFIRMED")
+def _critic_evidence_line(history):
+    """Ambil potongan stdout yang MEMBUAT salah satu _CRITIC_FLAGS true. None kalau nggak ada / marker deterministik (skip critic)."""
+    for h in reversed(history):
+        res = str(h.get("result", ""))
+        hit = [f for f in _CRITIC_FLAGS if ('"%s": true' % f) in res or ('"%s":true' % f) in res]
+        if hit and any(mk in res for mk in _DETERMINISTIC_MARKERS):
+            return None, None   # marker seeder deterministik = bukti pasti, jgn dikritik
+        if hit:
+            # ambil blok STDOUT (bagian yg mengandung artefak), potong biar murah
+            m = re.search(r"STDOUT:\n(.*?)(?:\nERROR:|\n\{\"custom_exploit_confirmed|$)", res, re.S)
+            stdout = (m.group(1) if m else res)[:900]
+            return hit[0], stdout
+    return None, None
+
+def _critic_verdict(target, vuln_class, flag, evidence):
+    """True=ACCEPT (bukti nyata), False=REJECT (ambigu/palsu). Default ACCEPT saat ragu/error."""
+    if not _CRITIC_ON:
+        return True, "critic-off"
+    sysmsg = ("You are a STRICT security evidence critic. Your ONLY job is to REJECT weak 'proof'. "
+              "You are shown the raw stdout a scanner claims proves a real, exploited vulnerability. "
+              "ACCEPT only if the stdout contains a CONCRETE artefact that could not appear by chance: "
+              "real OS command output (uid=33(www-data)), a valid JWT, 2+ leaked credential values, "
+              "/etc/passwd contents, cross-user data, or a reflected-unescaped payload echoed back. "
+              "REJECT if it is just the word 'vulnerable'/'success', an HTTP status, a generic 500 error, "
+              "a reflection that is actually HTML-escaped, or any text that merely RESEMBLES an artefact. "
+              "When unsure, lean ACCEPT only if a concrete value is literally present; otherwise REJECT. "
+              "Answer with EXACTLY one word: ACCEPT or REJECT, then a short reason.")
+    usermsg = ("Target: %s\nClaimed vuln_class: %s\nClaimed flag: %s\n\nRaw stdout:\n%s\n\nVerdict (ACCEPT/REJECT + reason):" %
+               (target, vuln_class or "?", flag, evidence or ""))
+    try:
+        ans = vllm_chat([{"role": "system", "content": sysmsg},
+                         {"role": "user", "content": usermsg}], max_tokens=60, temperature=0.0)
+    except Exception as e:
+        return True, "critic-error:%s" % e      # critic mati -> jangan bikin false-negative
+    a = (ans or "").strip().upper()
+    if a.startswith("REJECT") or (" REJECT" in a[:40] and "ACCEPT" not in a[:40]):
+        return False, (ans or "")[:200]
+    return True, (ans or "")[:120]
+
+def _apply_critic(target, obj, history):
+    """Kalau verdict vulnerable + flag critic-relevant + critic REJECT -> turunin ke not_confirmed.
+    Mengubah obj IN-PLACE. Return True kalau di-reject (buat logging/trace)."""
+    if obj.get("verdict") != "vulnerable":
+        return False
+    flag, ev = _critic_evidence_line(history)
+    if not flag:
+        return False   # verdict pakai flag deterministik (preset) -> skip, harness udah verifikasi
+    ok, reason = _critic_verdict(target, obj.get("vuln_class"), flag, ev)
+    if not ok:
+        obj["verdict"] = "not_confirmed"
+        obj["_critic_rejected"] = True
+        obj["_critic_reason"] = reason
+        return True
+    obj["_critic_accepted"] = reason[:80]
+    return False
+# ================================================================================================
+
 def run_episode(target, ep_id):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object.%s" % (target, _start_hint(target))}]
@@ -1044,6 +1145,7 @@ def run_episode(target, ep_id):
             if fobj.get("verdict") == "vulnerable" and not _history_has_flag(history):
                 fobj["verdict"] = "not_confirmed"
                 fobj["_downgraded_no_flag"] = True
+            _apply_critic(target, fobj, history)   # CRITIC-PASS (#1): nolak artefak ambigu
             history.append({"step": len(history) + 1, "model": fobj, "final": True, "forced": True})
 
     for step in range(1, MAX_STEPS + 1):
@@ -1125,6 +1227,7 @@ def run_episode(target, ep_id):
                     + _suggest_vector(target, history) +
                     " Run ONE more real test now with a sharper payload. Only conclude not_confirmed after you have genuinely tried the class-specific exploit. One JSON object."})
                 continue
+            _apply_critic(target, obj, history)   # CRITIC-PASS (#1): nolak artefak ambigu sebelum verdict final
             history.append({"step": step, "model": obj, "final": True}); break
         tname = obj.get("tool"); targs = obj.get("args", {}) or {}
         if not tname:
@@ -1140,8 +1243,11 @@ def run_episode(target, ep_id):
         probe_spam = tname == "probe_path" and sum(1 for k in seen_calls if k.startswith("probe_path|")) >= 2
         stuck = sum(1 for v in seen_calls.values() if v >= 2)
         if tname == "probe_path" and "base" not in targs: targs["base"] = target
+        _tg_refuse = _task_graph_refuse(tname, history, step)
         if repeated:
             result = "REFUSED: identical call already made. Pick a DIFFERENT tool, param, or vuln class — or conclude now."
+        elif _tg_refuse:
+            result = _tg_refuse
         elif probe_spam:
             result = "REFUSED: too many path guesses. STOP probing paths. Use test_param/test_login on a real parameter, or conclude."
         elif tname in TOOLS:
