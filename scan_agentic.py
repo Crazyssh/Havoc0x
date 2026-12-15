@@ -106,7 +106,11 @@ def main():
                          "JANGAN dipakai di scan produksi biasa (preset = jalan tercepat yg kebukti).")
     ap.add_argument("--live-mode", action="store_true",
                     help="MODE TARGET ASING: hapus TOTAL preset injeksi -> AI wajib run_code seeder. "
-                         "Buat target asing/internet yg preset-nya nggak cocok. JANGAN buat lab lokal.")
+                         "Buat target asing/internet yg preset-nya nggak cocok. JANGAN buat lab lokal. "
+                         "(Otomatis nyala buat target non-localhost; flag ini maksa nyala.)")
+    ap.add_argument("--no-auto-live", action="store_true",
+                    help="Matiin AUTO live-mode (default: non-localhost auto nyala). Pakai kalau mau "
+                         "tetap pakai preset walau target non-localhost.")
     args = ap.parse_args()
 
     os.environ["EXP_BANK"] = args.bank  # dibaca experience_bank sebelum import
@@ -127,10 +131,20 @@ def main():
     model, tok = _load_model(args.base, args.adapter)
     _install_local_chat(A, model, tok)
 
+    # AUTO LIVE-MODE: target non-localhost (internet/asing) -> nyalain live-mode otomatis.
+    # Preset didesain buat pola lab lokal; target asing lebih baik AI pakai run_code seeder.
+    # localhost/127.0.0.1 -> preset tetap (lab lokal butuh). Override: --live-mode (paksa on) / --no-auto-live.
+    def _is_local(u):
+        return ("localhost" in u) or ("127.0.0.1" in u)
+    auto_live = (not args.no_auto_live) and targets and all(not _is_local(t) for t in targets)
+    live_on = args.live_mode or auto_live
+    if auto_live and not args.live_mode:
+        print("[scan-agentic] AUTO LIVE-MODE nyala (semua target non-localhost)", flush=True)
+
     # MODE LIVE-ASING: hapus TOTAL preset injeksi dari TOOLS (jadi unknown-tool) + override instruksi
     # -> AI nggak punya pilihan selain run_code seeder. Buat target asing yg preset-nya nggak cocok.
-    # Lab lokal JANGAN pakai ini (preset lokal masih berguna). Opt-in via flag.
-    if getattr(args, "live_mode", False):
+    # Lab lokal JANGAN pakai ini (preset lokal masih berguna). Opt-in via flag / auto non-localhost.
+    if live_on:
         PRESET_KILL = ["test_param", "test_cmd_inject", "test_graphql", "test_idor",
                        "test_mass_assignment", "test_login", "test_cookie_jwt"]
         for name in PRESET_KILL:
