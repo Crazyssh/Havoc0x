@@ -180,6 +180,27 @@ Demo3 (preset mati, bank BOOTSTRAP 1 pengalaman, x2): run1 vulnerable custom=Tru
 
 ---
 
+## BANK BOOTSTRAP DEFAULT (nyelesaiin cold-start) — 15 Des 2026
+
+`bootstrap_bank.py`: isi bank awal dgn 4 pengalaman kelas-sulit yg KEBUKTI, buat ngilangin cold-start.
+- By-evidence DIPERTAHANKAN: tiap kode DIVERIFIKASI jalan di sandbox (harus hasilkan artefak nyata via `_custom_exploit_evidence`) SEBELUM masuk bank. Gagal verif → SKIP + warn (nggak nyimpen kode rusak).
+- 4 seed: cmdi-POST-auth (uid=), SQLi-union (MariaDB dump), IDOR-leak (password bocor), BOLA (takeover token). Hasil: **4/4 kebukti, bank=4 entri tervalidasi**.
+
+### Smoke scan pakai bank default (uji keras: SEMUA preset dimatiin, model WAJIB run_code)
+```
+scan 4 kelas, --kill-preset test_cmd_inject,test_param,test_idor,test_mass_assignment,http, --tries 3:
+  cmdi POST+auth:  vulnerable custom=True tries=1
+  SQLi union+auth: vulnerable custom=True tries=1
+  IDOR-leak:       vulnerable custom=True tries=1
+  BOLA-chain:      vulnerable custom=True tries=1
+  SELESAI: 4/4 vulnerable, 4/4 custom-exploit, FP 0, bank 4->8 (tiap sukses dipanen lagi)
+```
+- **Cold-start TERATASI TOTAL:** 4/4 tembus di percobaan PERTAMA (tries=1) langsung dari bank default. Recall jalan dari scan pertama, nggak ada lagi lingkaran kosong.
+- Bank TUMBUH 4→8: tiap scan sukses dipanen (varian masuk). Siklus hidup: bootstrap→recall→eksekusi→panen→makin kaya.
+- Cara produksi FINAL: `python bootstrap_bank.py --bank <path>` sekali di awal → `scan_agentic.py --bank <path>` seterusnya.
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 
