@@ -84,7 +84,9 @@ def exp_save(vuln_class, target_kind, technique, code, artefact_kind):
 
 def exp_recall(target, vuln_hint=None, k=3):
     """Ambil k pengalaman paling relevan (match sederhana: target_kind + vuln_hint).
-    Skor: +2 target_kind sama, +1 vuln_class match hint, +0.5 keyword cocok. Terbaru menang kalau seri."""
+    Skor: +3 punya KODE exploit nyata (prioritas, jgn ketimbun recon), +2 target_kind sama,
+    +1 vuln_class match hint, +0.5 keyword cocok. Recon dpt skor lebih rendah (jembatan, bukan senjata).
+    Terbaru menang kalau seri."""
     entries = exp_load()
     if not entries:
         return []
@@ -93,13 +95,20 @@ def exp_recall(target, vuln_hint=None, k=3):
     scored = []
     for e in entries:
         s = 0.0
+        code = e.get("code", "") or ""
+        vc = e.get("vuln_class", "") or ""
+        is_recon = vc.startswith("recon-")
+        has_code = ("import " in code) or ("requests." in code)
+        if has_code:
+            s += 3.0   # exploit kebukti berkode = PALING berharga, jgn kalah sama recon/deteksi
         if e.get("target_kind") == tk:
             s += 2.0
-        if vuln_hint and vuln_hint in (e.get("vuln_class", "")):
+        if vuln_hint and vuln_hint in vc:
             s += 1.0
-        vc = e.get("vuln_class", "")
         if vc and vc in th:
             s += 0.5
+        if is_recon:
+            s -= 1.0   # recon = jembatan, bukan senjata; biar nggak nenggelamin exploit nyata
         scored.append((s, e))
     scored.sort(key=lambda x: (x[0], x[1].get("ts", "")), reverse=True)
     # ambil yg skor > 0 (ada relevansi), max k
@@ -165,9 +174,29 @@ def experience_prompt(target, history, flag_fn):
     solusi yg bener buat target sama). Return string buat nudge. Kosong kalau udah ada flag / bank kosong-relevan."""
     if flag_fn(history):
         return ""
-    recalled = exp_recall(target, k=2)
-    if not recalled:
+    recalled_all = exp_recall(target, k=6)
+    if not recalled_all:
         return ""  # bank belum punya pengalaman relevan -> biar seeder yg jalan (bootstrap)
+    # RECON-BRIDGE: pisah pengalaman RECON (deteksi tech) dari EXPLOIT. Recon = jembatan:
+    # tunjukin tech yg terdeteksi di target -> arahkan model pilih exploit yg cocok buat tech itu.
+    # Recall luas (k=6) lalu bagi: 2 EXPLOIT teratas (senjata) + 2 RECON teratas (jembatan).
+    recon_entries = [e for e in recalled_all if str(e.get("vuln_class", "")).startswith("recon-")][:2]
+    recalled = [e for e in recalled_all if not str(e.get("vuln_class", "")).startswith("recon-")][:2]
+    recon_bridge = ""
+    if recon_entries:
+        techs = []
+        for e in recon_entries:
+            t = e.get("technique", "") or ""
+            # ambil bagian "runs/exposes: X" dari technique recon
+            if "runs/exposes:" in t:
+                techs.append(t.split("runs/exposes:", 1)[1].strip()[:60])
+            else:
+                techs.append(t[:50])
+        recon_bridge = ("\n[RECON] This target was detected running/exposing: " + "; ".join(techs) +
+                        "\nUse that to CHOOSE the exploit that fits this tech/stack before trying it.\n")
+    if not recalled:
+        # cuma punya recon, belum ada exploit relevan -> kasih recon-bridge + biar seeder isi exploit
+        return recon_bridge if recon_bridge else ""
     # DIVERS-PATCH: tampilkan KODE dari SEMUA pengalaman recalled (pola beragam GET & POST), bukan top-1.
     # Pengalaman persis-cocok (target_kind sama) = pakai apa adanya; pengalaman beda = bahan adaptasi.
     tk_now = _target_kind(target)
@@ -178,6 +207,7 @@ def experience_prompt(target, history, flag_fn):
             i, e.get("vuln_class"), e.get("target_kind"), e.get("technique"), e.get("artefact_kind")))
     body = "\n".join(lines)
     out = ("\n\n[EXPERIENCE] You solved SIMILAR targets before. Past exploits that WORKED:\n" + body + "\n")
+    out += recon_bridge
     if code_entries:
         exact = [e for e in code_entries if e.get("target_kind") == tk_now]
         tried = any(h.get("tool") == "run_code" for h in history)
