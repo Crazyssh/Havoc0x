@@ -71,10 +71,19 @@ def _summarize(ep):
     flags = ep.get("distinct_flags", [])
     custom = any(h.get("tool") == "run_code" and '"custom_exploit_confirmed": true' in str(h.get("result", ""))
                  for h in ep["transcript"])
+    # jejak tool (buat paham apa yg AI lakuin di target asing) — ringkas, bukan dump penuh
+    trace = []
+    for h in ep["transcript"]:
+        tn = h.get("tool")
+        if not tn:
+            continue
+        snip = str(h.get("result", ""))[:80].replace("\n", " ")
+        trace.append("%s -> %s" % (tn, snip))
     return {
         "target": ep["target"], "verdict": verdict, "vuln_class": vclass,
         "flags": flags, "chain_confirmed": ep.get("chain_confirmed", False),
         "custom_exploit": custom, "steps": ep["steps"],
+        "trace": trace[:12],
     }
 
 

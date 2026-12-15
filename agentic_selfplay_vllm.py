@@ -677,6 +677,14 @@ def _custom_exploit_evidence(stdout):
             re.search(r"SSTI_CONFIRMED", s)
             and re.search(r"\b49\b", s)   # {{7*7}} eval server-side
         ),
+        # seeder-live web (marker UNIK dari seeder_live -> anti-FP, nggak mungkin kebetulan):
+        "sqli_live": bool(
+            re.search(r"SQLI_ERROR param=\S+ sig=\[", s)          # error SQL nyata ke-match signature
+            or re.search(r"SQLI_BOOLEAN param=\S+ dlen=\d+", s)   # beda panjang true/false (boolean-based)
+        ),
+        "xss_live_reflected": bool(
+            re.search(r"XSS_REFLECTED_RAW param=\S+", s)          # marker zqxJ9k<svg> kebalik MENTAH
+        ),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}
 
@@ -1195,6 +1203,10 @@ def run_episode(target, ep_id):
         if _EXP is not None:
             try:
                 nudge += _EXP.experience_prompt(target, history, _history_has_flag)
+            except Exception:
+                pass
+            try:
+                nudge += _EXP.seeder_live(target, history, _history_has_flag)  # seeder web-live generik (target asing)
             except Exception:
                 pass
         if "ERROR: unknown tool" in result: nudge += "\n\n[GUARD] That tool does not exist. Use ONLY: get_headers, get_body_summary, probe_path, test_param, test_login, test_cookie_jwt, test_idor, test_mass_assignment, test_cmd_inject, test_graphql, http, fuzz, run_code."
