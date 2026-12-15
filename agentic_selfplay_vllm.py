@@ -1202,6 +1202,10 @@ def run_episode(target, ep_id):
             _EXP.harvest_from_history(target, history, _custom_exploit_evidence, _history_has_flag)
         except Exception:
             pass
+        try:
+            _EXP.harvest_presets(target, history)  # AUTO-PANEN resep preset kebukti (AI keliling lab = bank keisi sendiri)
+        except Exception:
+            pass
     is_chain, chain_ev = _detect_chain(history)
     distinct_flags = sorted(set(f for h in history for f in _flags_in(str(h.get("result", "")))))
     return {"episode": ep_id, "target": target, "steps": len(history), "forced_conclusion": forced,
