@@ -33,11 +33,39 @@ _BUILDERS = {
     "lfi": (P.build_pathtrav_poc, "../../../../etc/passwd"),
     "eval": (P.build_eval_poc, "__import__('os').popen('id').read()"),
     "code-injection": (P.build_eval_poc, "__import__('os').popen('id').read()"),
+    "deserialization": (P.build_deser_poc, "__PICKLE_ID__"),
+    "insecure-deserialization": (P.build_deser_poc, "__PICKLE_ID__"),
 }
 _CLASS_ARTEFACT = {  # kelas verifikasi utk verify_artefact
     "cmdi": "cmdi", "command-injection": "cmdi", "eval": "eval", "code-injection": "eval",
     "path-traversal": "path-traversal", "lfi": "path-traversal",
+    "deserialization": "cmdi", "insecure-deserialization": "cmdi",
 }
+
+
+_CONF_THRESHOLD = int(os.environ.get("CODESCAN_CONF", "7"))  # #5 Vulnhuntr: 7=investigate ke atas
+
+
+def with_callees(name, func_src, all_funcs):
+    """#5 CALL-CHAIN (Vulnhuntr, versi same-file): sertakan body fungsi lain yg DIPANGGIL func ini,
+    biar LLM bisa telusuri rantai source->sink lintas-fungsi. Ringan: 1 level, same-file."""
+    fmap = {n: src for n, src in all_funcs}
+    called = set()
+    try:
+        import ast as _ast
+        for node in _ast.walk(_ast.parse(func_src)):
+            if isinstance(node, _ast.Call):
+                f = node.func
+                nm = getattr(f, "id", None) or getattr(f, "attr", None)
+                if nm and nm in fmap and nm != name:
+                    called.add(nm)
+    except Exception:
+        pass
+    if not called:
+        return func_src
+    ctx = "\n\n# --- helper functions called (context for data-flow) ---\n"
+    ctx += "\n\n".join(fmap[c][:600] for c in sorted(called))
+    return func_src + ctx
 
 
 def extract_functions(src, path):
@@ -79,14 +107,18 @@ def _dedent_func(body):
 
 def _llm_find_vuln(chat, func_name, func_src):
     """Tanya LLM: fungsi ini rentan? kelas apa? payload apa buat micu? Return dict/None."""
-    sys_p = ("You are a security code auditor. Given ONE Python function, decide if it has an "
-             "EXECUTABLE injection vulnerability that a crafted argument could trigger. "
+    sys_p = ("You are a security code auditor. Given ONE Python function (plus any helper functions it "
+             "calls, shown for context), decide if it has an EXECUTABLE injection vulnerability that a "
+             "crafted argument could trigger, tracing the data-flow from the function's parameter (source) "
+             "to a dangerous sink. "
              "Focus on: command-injection (shell=True / os.system / os.popen with user input), "
-             "path-traversal (open() with user path), eval/exec of user input. "
+             "path-traversal (open() with user path), eval/exec of user input, "
+             "insecure-deserialization (pickle.loads / yaml.load(Loader=unsafe) of user input). "
              "Reply ONLY compact JSON: "
-             '{"vulnerable":true/false,"vuln_class":"cmdi|path-traversal|eval","arg_index":0,'
-             '"payload":"<string that triggers it>","reason":"<short>"}. '
-             "If safe (e.g. subprocess with arg list, no shell), vulnerable=false.")
+             '{"vulnerable":true/false,"vuln_class":"cmdi|path-traversal|eval|deserialization","arg_index":0,'
+             '"payload":"<string that triggers it>","confidence":0-10,"reason":"<short data-flow>"}. '
+             "confidence: 0-6 unlikely, 7 investigate, 8-10 very likely. "
+             "If safe (e.g. subprocess with arg list, no shell, sink not reachable from input), vulnerable=false.")
     usr = "Function `%s`:\n```python\n%s\n```" % (func_name, func_src[:1500])
     out = chat([{"role": "system", "content": sys_p}, {"role": "user", "content": usr}],
                max_tokens=200, temperature=0.2)
@@ -104,6 +136,16 @@ def scan_function(chat, func_name, func_src):
     verdict = _llm_find_vuln(chat, func_name, func_src)
     if not verdict or not verdict.get("vulnerable"):
         return {"func": func_name, "verdict": "safe_or_unknown", "confirmed": False}
+    # #5 confidence threshold (Vulnhuntr): PoC mahal -> cuma jalanin kalau LLM cukup yakin
+    conf = verdict.get("confidence", 10)
+    try:
+        conf = float(conf)
+    except Exception:
+        conf = 10
+    if conf < _CONF_THRESHOLD:
+        return {"func": func_name, "verdict": "below_confidence", "confidence": conf,
+                "vuln_class": verdict.get("vuln_class"), "confirmed": False,
+                "note": "LLM confidence %.0f < %d -> PoC di-skip" % (conf, _CONF_THRESHOLD)}
     vc = str(verdict.get("vuln_class", "")).lower().strip()
     if vc not in _BUILDERS:
         return {"func": func_name, "verdict": "llm_claim_only", "vuln_class": vc,
