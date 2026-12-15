@@ -1051,6 +1051,36 @@ def _task_graph_refuse(tname, history, step):
                 "get_headers now, THEN pick your exploit based on what actually exists. "
                 "Attacking a guessed parameter wastes a step.")
     return None
+
+# --- #3 TASK-GRAPH PENUH: state-machine berfase (Incalmo/VulnBot-PTG). Nuntun arah per fase. ---
+def _task_phase(history):
+    """Tentukan fase sekarang dari history: RECON -> MAP -> EXPLOIT -> VERDICT."""
+    if not _TASK_GRAPH_ON:
+        return None
+    did_recon = _did_recon(history)
+    got_params = any(("input_names" in str(h.get("result","")) or "PARAM_FOUND=" in str(h.get("result",""))) for h in (history or []))
+    did_exploit = any(h.get("tool") in ("run_code",)+_EXPLOIT_NEEDS_RECON for h in (history or []))
+    has_flag = _history_has_flag(history)
+    if has_flag:
+        return "VERDICT"
+    if not did_recon:
+        return "RECON"
+    if did_recon and not (got_params or did_exploit):
+        return "MAP"
+    return "EXPLOIT"
+
+def _phase_prompt(history):
+    """Inject status fase + aksi yg DIHARAPKAN per fase (nuntun 7B, lengkapi gate keras)."""
+    ph = _task_phase(history)
+    if not ph:
+        return ""
+    guide = {
+      "RECON":   "[PHASE RECON] Step 1: understand the target. Call get_body_summary (real input_names+links) and/or get_headers. Do NOT attack yet.",
+      "MAP":     "[PHASE MAP] You have recon. Now identify: which params exist? which tech/vuln-class fits? Pick ONE concrete param+class, then exploit it. If params look few, run the Arjun discovery block first.",
+      "EXPLOIT": "[PHASE EXPLOIT] You know the params. Run a REAL exploit via run_code (use the seeder/arsenal blocks AS-IS) or a test_* tool. Chase a concrete artefact.",
+      "VERDICT": "[PHASE VERDICT] You have a confirmed flag. CONCLUDE now: verdict=vulnerable, quote the exact artefact line.",
+    }
+    return "\n\n" + guide.get(ph, "")
 # ================================================================================================
 
 # ======================= CRITIC-PASS (ide riset #1: GPTLens/XBOW validators) =======================
@@ -1315,6 +1345,10 @@ def run_episode(target, ep_id):
                           "Then login (same email), grab the token, then test_idor orders/1 id_values=[1,2,3,4,5] with it. "
                           "Stop guessing paths / run_code." % (crapi_email, crapi_number))
         if stuck >= 3: nudge += "\n\n[GUARD] You are stuck repeating vectors. CONCLUDE NOW based on evidence so far."
+        try:
+            nudge += _phase_prompt(history)   # #3 TASK-GRAPH PENUH: nuntun fase recon->map->exploit->verdict
+        except Exception:
+            pass
         nudge += _exploit_seeder(target, history)   # SEEDER exploit canggih (cmdi dulu)
         if _EXP is not None:
             try:
