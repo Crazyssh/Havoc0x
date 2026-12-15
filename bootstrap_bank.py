@@ -49,6 +49,12 @@ SEEDS = [
     ("lfi", "lfi-param",
      "login+token+security low, GET fi/?page=/etc/passwd, leak /etc/passwd (local file inclusion)",
      "/home/ubuntu/dvwa_lfi_exp.txt", "passwd_file"),
+    ("ssti", "ssti-param",
+     "GET name param, inject {{7*7}} -> Twig evaluates to 49 server-side (template injection, RCE-capable)",
+     "/home/ubuntu/xvwa_ssti_exp.txt", "ssti"),
+    ("path-traversal", "path-traversal-param",
+     "GET file param, ../../../etc/passwd -> leak /etc/passwd (path traversal)",
+     "/home/ubuntu/xvwa_fi_exp.txt", "passwd_file"),
 ]
 
 

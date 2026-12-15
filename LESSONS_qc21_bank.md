@@ -227,6 +227,24 @@ LFI:            vulnerable custom=True tries=1
 
 ---
 
+## BATCH INJEKSI+SERVER: +SSTI +path-traversal (bank 10 kelas) — 15 Des 2026
+
+Batch "injeksi+server" (xvwa/DVWA). Yg kebukti artefak KUAT & masuk bank:
+- **SSTI** (xvwa, Twig): `name={{7*7}}` → `Hello 49` (eval server-side, RCE-capable). Artefak `ssti` (penanda+49, anti-FP).
+- **path-traversal** (xvwa fi): `?file=/etc/passwd` → `root:x:0:0:` (pakai artefak passwd_file).
+Smoke scan (preset mati): **2/2 vulnerable custom=True** (SSTI tries=2, traversal tries=1), FP 0, bank 10→12.
+
+### Yang DI-SKIP jujur (by-evidence: nggak masuk kalau artefak lemah)
+- **SSRF xvwa (xspa):** server FETCH internal tapi NGGAK bocorin konten (file:// & port nggak nampilin hasil) → artefak cuma "response beda" = LEMAH, rawan FP → SKIP. SSRF kuat butuh callback server luar (dilarang sandbox no-net-luar).
+- **redirect / stored-XSS / CSRF xvwa:** param/mekanisme belum ketemu (butuh riset form lebih) → nyusul, bukan gagal.
+- PELAJARAN: lebih baik SKIP kelas dgn artefak lemah daripada maksa masuk (jaga FP 0 & prinsip by-evidence). Kelas yg bagus buat bank = yg punya ARTEFAK KONKRET (eval/file-leak/RCE/dump), bukan yg buktinya "beda dikit".
+
+### Bank total 10 kelas
+cmdi, SQLi, IDOR-leak, BOLA, XSS, GraphQL-leak, mass-assignment, LFI, **SSTI, path-traversal**. FP 0 semua.
+Sisa achievable (nyusul, pola sama + lab/param pas): SSRF-with-callback, redirect, stored-XSS, CSRF, XPath, file-upload-RCE, NoSQLi, JWT-forge, CORS, business-logic.
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 

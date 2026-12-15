@@ -10,6 +10,9 @@ BANK_PATH = os.environ.get("EXP_BANK", "/home/ubuntu/experience_bank.json")
 def _target_kind(target):
     """Klasifikasi kasar target -> buat match recall."""
     t = str(target).lower()
+    # SSTI-KIND + path-traversal (xvwa)
+    if "ssti" in t or "template" in t:
+        return "ssti-param"
     # NEWCLASS-KIND: kelas baru dicek DULU sebelum aturan generik (:8080/cmdi, /users/v1/rest-api)
     if "reflected_xss" in t or "xss" in t:
         return "xss-reflected"
@@ -17,6 +20,8 @@ def _target_kind(target):
         return "graphql-introspect"
     if "/register" in t:
         return "mass-assign-register"
+    if ("/fi/" in t or "/fi?" in t) and ":8086" in t:
+        return "path-traversal-param"
     if "/fi/" in t or "/fi?" in t or "page=" in t or "include" in t:
         return "lfi-param"
     # SQLI-ORDER-FIX: cek SQLi dulu (DVWA :8080/sqli jangan ketangkep cmdi :8080)

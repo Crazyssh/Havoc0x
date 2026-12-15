@@ -673,6 +673,10 @@ def _custom_exploit_evidence(stdout):
             re.search(r"GRAPHQL_INTROSPECTION_OPEN", s)
             and len(re.findall(r"[A-Z][A-Za-z0-9_]{2,}(?:Object|Type|Query|Mutation|User|Paste|Owner)", s)) >= 3
         ),
+        "ssti": bool(
+            re.search(r"SSTI_CONFIRMED", s)
+            and re.search(r"\b49\b", s)   # {{7*7}} eval server-side
+        ),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}
 
