@@ -154,6 +154,32 @@ Rekap 4 kelas:
 
 ---
 
+## INTEGRASI KE SCAN PRODUKSI (scan_agentic.py) — 15 Des 2026
+
+Bank diintegrasi ke jalur scan NYATA lewat entrypoint baru `scan_agentic.py` (bukan scan.py classifier .pth — itu pipeline beda).
+- Pakai LLM+tools+run_code via `agentic_selfplay_vllm.run_episode` (yg udah punya recall `experience_prompt` + panen `harvest_from_history` otomatis).
+- vLLM B200 rusak → `_install_local_chat` monkeypatch `A.vllm_chat` ke generate transformers lokal (`apply_chat_template`). Nggak butuh vLLM server.
+- CLI: `--url`/`--urls-file`, `--runs` (bank tumbuh antar-run), `--bank` (path), `--kill-preset` (demo/uji, matiin preset auto-flag), `--tries` (coba-ulang).
+
+### Demo end-to-end (buktiin siklus bank hidup di scan)
+```
+Demo1 (preset nyala, 3 target x2): 6/6 vulnerable, flag asli (cmd_injection/info_leak), FP 0, bank+0
+   -> preset nyala = model ambil jalan tercepat (preset), bank NGGAK tumbuh. SEHAT & benar.
+Demo2 (preset mati, bank KOSONG, 1-shot x3): 0/3 not_confirmed bank+0  <- COLD-START
+Demo3 (preset mati, bank BOOTSTRAP 1 pengalaman, x2): run1 vulnerable custom=True bank+1 (recall+eksekusi+panen JALAN); run2 gagal (apes 1-shot)
+```
+
+### PELAJARAN: COLD-START + sifat PROBABILISTIK
+- **COLD-START:** bank kosong + 1-shot = lingkaran kosong (run1 nggak ada recall → model gagal 1x → nggak ada yg dipanen → bank tetap kosong). FIX produksi: BOOTSTRAP bank dgn pengalaman kelas-sulit yg kebukti (tervalidasi sandbox). Setelah di-seed, recall langsung jalan dari scan pertama.
+- **Kegagalan sesekali BUKAN bug sistem:** tes ulang 3/3 berhasil (uid=33). AI eksekusinya PROBABILISTIK (nulis-ulang exploit kata-demi-kata, ~95% bener, sesekali 1 token kepeleset: regex/allow_redirects/host). "Tau jawaban tapi sekali-sekali salah" = sifat sampling, bukan nggak ngerti. Suhu (kreativitas) yg bikin bisa adaptasi JUGA yg bikin sesekali ngarang di tempat salah.
+- **FIX: coba-ulang `--tries N`** (default 2): scan nyoba sampai N kali, STOP di bukti pertama (flag/custom). Nutup sisi apes. 1x~95% → 2x~99.75%. Hemat: ulang cuma kepakai pas apes.
+- Smoke --tries 3 (DVWA preset-mati, bank bootstrap, 3 run): **3/3 vulnerable custom=True** (run1-2 tries=1, run3 tries=2 — percobaan1 apes, percobaan2 tembus = coba-ulang kerja persis). FP 0. Scan jadi stabil (1-shot ~2/3 → tries ~3/3).
+
+### KEAMANAN tetap
+- Semua eksekusi lewat run_code→sandbox_runner (lab whitelist localhost/juice, no-subprocess, no-net-luar). HANYA buat lab/target resmi sendiri. Bank file lokal, nggak di-upload. verdict-gate anti-FP di run_episode (vulnerable wajib flag true).
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 

@@ -10,12 +10,23 @@ BANK_PATH = os.environ.get("EXP_BANK", "/home/ubuntu/experience_bank.json")
 def _target_kind(target):
     """Klasifikasi kasar target -> buat match recall."""
     t = str(target).lower()
-    if "/cmdi" in t or "/exec" in t or "cmd" in t:
-        return "cmd-injection-form"
+    # SQLI-ORDER-FIX: cek SQLi dulu (DVWA :8080/sqli jangan ketangkep cmdi :8080)
+    if "sqli_blind" in t or "blind" in t:
+        return "sqli-blind"
+    if "/sqli" in t or "item=" in t or ("id=" in t and ":8080" in t):
+        return "sqli-union-param"
+    # DIVERS-PATCH: bedain cmdi-POST-auth (DVWA /exec :8080, butuh login+token) vs cmdi-GET (xvwa /cmdi)
+    if "/exec" in t or ":8080" in t:
+        return "cmd-injection-post-auth"
+    if "/cmdi" in t or "cmd" in t:
+        return "cmd-injection-get"
     if "_debug" in t:
         return "debug-endpoint-leak"
     if ":8888" in t or "crapi" in t:
         return "rest-api-jwt-bola"
+    # BOLA-KIND: endpoint ganti-password / resource user-lain = broken object auth (chaining)
+    if "/password" in t or "/email" in t:
+        return "rest-api-bola"
     if "/users/v1" in t or "/graphql" in t or "/api/" in t:
         return "rest-api"
     if "sqli" in t or "id=" in t or "item=" in t:
@@ -101,7 +112,7 @@ def harvest_from_history(target, history, custom_evidence_fn, flag_fn):
                 if k in res:
                     ak = k; break
             # vuln_class dari target_kind
-            vc = {"cmd-injection-form": "cmdi", "debug-endpoint-leak": "idor-leak",
+            vc = {"cmd-injection-get": "cmdi", "cmd-injection-post-auth": "cmdi", "debug-endpoint-leak": "idor-leak",
                   "rest-api-jwt-bola": "jwt-bola", "rest-api": "idor",
                   "sqli-param": "sqli", "auth-login": "auth"}.get(tk, "custom")
             tech = _summarize_code(code)
@@ -143,30 +154,38 @@ def experience_prompt(target, history, flag_fn):
     recalled = exp_recall(target, k=2)
     if not recalled:
         return ""  # bank belum punya pengalaman relevan -> biar seeder yg jalan (bootstrap)
-    top = recalled[0]
-    code = top.get("code", "")
-    # bersihin code (buat chain entry yg isinya JSON steps, jangan ditaruh sbg python)
-    is_code = ("import " in code or "requests." in code)
+    # DIVERS-PATCH: tampilkan KODE dari SEMUA pengalaman recalled (pola beragam GET & POST), bukan top-1.
+    # Pengalaman persis-cocok (target_kind sama) = pakai apa adanya; pengalaman beda = bahan adaptasi.
+    tk_now = _target_kind(target)
+    code_entries = [e for e in recalled if ("import " in (e.get("code") or "") or "requests." in (e.get("code") or ""))]
     lines = []
     for i, e in enumerate(recalled, 1):
         lines.append("  %d) [%s, %s] %s -> %s" % (
             i, e.get("vuln_class"), e.get("target_kind"), e.get("technique"), e.get("artefact_kind")))
     body = "\n".join(lines)
     out = ("\n\n[EXPERIENCE] You solved SIMILAR targets before. Past exploits that WORKED:\n" + body + "\n")
-    if is_code:
-        # tried_code: kalau model udah coba run_code tapi gagal -> baru dorong adaptasi. Default: PAKAI APA ADANYA.
+    if code_entries:
+        exact = [e for e in code_entries if e.get("target_kind") == tk_now]
         tried = any(h.get("tool") == "run_code" for h in history)
-        if not tried:
-            out += ("RUN this exact exploit with run_code FIRST — it worked on a matching target, use it AS-IS "
-                    "(same param, method, path). Do NOT change anything yet:\n"
-                    "```\n" + code[:900] + "\n```\n"
+        if exact and not tried:
+            # ada pengalaman PERSIS cocok -> pakai apa adanya dulu
+            code = exact[0].get("code", "")
+            out += ("One past exploit MATCHES this target kind exactly. RUN it with run_code AS-IS first "
+                    "(same param, method, path, auth flow). Do NOT change anything yet:\n"
+                    "```\n" + code[:1100] + "\n```\n"
                     "A real printed artefact (uid=/JWT/leaked creds) = custom_exploit_confirmed.")
         else:
-            out += ("Your run_code did not print an artefact. The proven exploit is below — compare: maybe you changed "
-                    "the param name/method. Re-run it CLOSER to the original, OR if this target truly differs, adapt "
-                    "ONLY the one thing that differs (param/path/encoding):\n"
-                    "```\n" + code[:900] + "\n```\n"
-                    "A real printed artefact = custom_exploit_confirmed. 'vulnerable' proves NOTHING.")
+            # TIDAK ada yg persis cocok (atau udah nyoba & gagal) -> ADAPTASI dari pola beragam.
+            # Tunjukin SEMUA kode supaya model bisa gabung dimensi (mis. param dari satu, login+POST dari lain).
+            blk = ""
+            for i, e in enumerate(code_entries[:2], 1):
+                blk += ("\n--- proven exploit #%d [%s] ---\n```\n%s\n```\n" % (
+                    i, e.get("target_kind"), (e.get("code") or "")[:1000]))
+            out += ("None of these matches THIS target exactly, so you must ADAPT. Study the proven exploits below. "
+                    "This target may need a DIFFERENT method/auth than some of them (e.g. POST + login + user_token "
+                    "instead of a plain GET). COMBINE the right pieces: take the login/POST/token flow from the exploit "
+                    "that used it, and the injection param/payload that fits THIS endpoint. Write run_code that reaches "
+                    "a real artefact (uid=/JWT/leaked creds). 'vulnerable' proves NOTHING." + blk)
     else:
         out += ("Reproduce these proven steps with the right tools; chain them to reach the artefact. "
                 "A real flag = confirmed.")

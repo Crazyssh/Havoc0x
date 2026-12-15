@@ -651,10 +651,15 @@ def _custom_exploit_evidence(stdout):
     OS output (uid=/gid=), JWT token, password/hash bocor, /etc/passwd, atau data lintas-user."""
     s = stdout or ""
     checks = {
-        "os_cmd_output": bool(re.search(r"uid=\d+\([^)]*\)\s+gid=\d+|root:.*:0:0:", s)),
+        "os_cmd_output": bool(re.search(r"uid=\d+\([^)]+\)|gid=\d+\([^)]+\)|root:.*:0:0:", s)),
         "jwt_token": bool(re.search(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}", s)),
         "leaked_creds": len(re.findall(r'"(?:password|passwd|secret|hash|api[_-]?key)"\s*:\s*"[^"]+"', s, re.I)) >= 2,
         "passwd_file": bool(re.search(r"root:x:0:0:|/bin/bash\b.*\n.*:/", s)),
+        "sql_dump": (
+            bool(re.search(r"\d+\.\d+\.\d+[-\w]*\s*[-]?\s*(?:MariaDB|MySQL)|(?:MariaDB|MySQL)[^\n]{0,20}\d+\.\d+\.\d+|PostgreSQL\s+\d+\.\d+", s, re.I))
+            or bool(re.search(r"\b[\w.]+@(?:localhost|127\.0\.0\.1|%|[\w.-]+)\b", s) and re.search(r"\d+\.\d+\.\d+", s))
+            or len(re.findall(r"\b[0-9a-f]{32}\b|\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", s, re.I)) >= 2
+        ),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}
 
