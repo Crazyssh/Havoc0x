@@ -103,6 +103,26 @@ VERDICT: BERHASIL (bank beragam nembus adaptasi multi-dimensi)
 
 ---
 
+## KELAS KEDUA: SQLi masuk sistem bank (KONFIRMASI GENERAL) — 15 Des 2026
+
+Setelah cmdi, uji apakah bank general ke kelas lain. Kelas SQLi (DVWA /sqli/, auth+UNION).
+Tambah artefak `sql_dump` ke `_custom_exploit_evidence` (anti-FP ketat). Fix urutan `_target_kind` (SQLi jangan ketangkep cmdi :8080).
+
+### Pelajaran "uji harus adil" (percobaan 1 SQLi GAGAL diukur):
+```
+Percobaan 1 (preset NYALA): FASE B custom 0/8 flag 8/8 run_code 0  <- model dapat flag dari PRESET (test_param sql_error),
+                                                                       nggak nulis run_code -> bank NGGAK kepakai (bukan gagal, uji nggak adil)
+Percobaan 2 (preset test_param MATI): FASE A no-bank 0/8 -> FASE B bank 7/8  BERHASIL (UNION 7/7, login/token 7/7, FP 0)
+```
+- **ATURAN:** utk ngukur custom-exploit (run_code+bank), preset yg auto-flag kelas itu HARUS dimatiin dulu. Kalau preset nyala, model ambil jalan gampang (preset) & bank nggak keukur. Sama pola cmdi (matiin test_cmd_inject).
+
+### KONFIRMASI GENERAL
+- cmdi: 0/8 → 7/8 (bank). SQLi: 0/8 → 7/8 (bank). **Dua kelas beda, pola identik.** Bank-pengalaman BUKAN kebetulan 1 kelas — sistemnya GENERAL.
+- Tiap kelas: kasih SATU pengalaman "berpola lengkap" (auth + teknik + parse artefak) → adaptasi ke target jalan via recall+run_code. FP 0 di dua kelas.
+- Artefak baru `sql_dump` anti-FP kebukti: `app@localhost|MariaDB`=True, tapi JS lib `3.7.0` / teks "vulnerable" / "HTTP 200" = False. Backup `.presqlart.bak`.
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 
