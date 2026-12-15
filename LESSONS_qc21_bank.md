@@ -123,6 +123,37 @@ Percobaan 2 (preset test_param MATI): FASE A no-bank 0/8 -> FASE B bank 7/8  BER
 
 ---
 
+## KELAS 3 & 4: IDOR-leak + BOLA-chain — NILAI BANK TERGANTUNG KESULITAN — 15 Des 2026
+
+Lanjut kelas IDOR & BOLA (JWT diganti BOLA: lab VAmPI HS256 nggak achievable forge alg=none; BOLA kebukti 204+takeover).
+- IDOR-leak: GET /users/v1/_debug (bocor semua password, leaked_creds)
+- BOLA-chain: register->login->PUT /users/v1/<victim>/password->login sbg korban->dapat token korban (account takeover, artefak jwt_token token korban PENUH)
+Patch _target_kind: tambah `rest-api-bola` (/password, /email) biar recall nggak ketuker IDOR-leak. Backup .prebolakind sudah lewat patch.
+
+### HASIL (preset auto-flag dimatiin: test_idor/test_mass/http/test_graphql)
+```
+IDOR-leak:  no-bank 8/8  bank 8/8  FP 0   <- trivial (1 request), bank nggak perlu
+BOLA-chain: no-bank 6/8  bank 7/8  FP 0   <- kompleks, model udah jago (f2 chaining), bank bantu dikit
+```
+
+### PELAJARAN BARU (penting): NILAI BANK TERGANTUNG KESULITAN KELAS
+Rekap 4 kelas:
+| kelas | no-bank | bank | nilai bank |
+|---|---|---|---|
+| cmdi (POST+auth) | 0/8 | 7/8 | KRUSIAL (kompleks, jauh dari dasar) |
+| SQLi (union+auth) | 0/8 | 7/8 | KRUSIAL (kompleks) |
+| IDOR-leak (1 GET) | 8/8 | 8/8 | nggak perlu (trivial) |
+| BOLA-chain | 6/8 | 7/8 | bantu dikit (model udah jago chaining dari f2) |
+
+- **Bank BUKAN "wajib semua kelas" — bank = PENYELAMAT kelas SULIT.** Makin kompleks & jauh dari kemampuan dasar (cmdi-POST, SQLi-union: 0→7) → bank makin krusial. Makin trivial/udah dikuasai (IDOR-leak 8/8, BOLA udah 6/8 berkat f2) → bank nambah sedikit/nol.
+- Ini SEHAT & masuk akal: pengalaman berguna justru buat yang susah. Konsisten logika "ahli lihat banyak kasus" — kasus gampang nggak butuh pengalaman.
+- **FP 0 di SEMUA 4 kelas** (cmdi/SQLi/IDOR/BOLA). Verifikasi ketat terjaga lintas-kelas.
+
+### Konfirmasi akhir bank-pengalaman
+- Sistem bank GENERAL lintas kelas (cmdi/SQLi/IDOR/BOLA diuji). Resep: isi 1 pengalaman berpola-lengkap per kelas SULIT, preset auto-flag dimatiin saat ngukur, recall+run_code adaptasi ke target. FP 0.
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 
