@@ -49,6 +49,29 @@ Spot-check FASE B: model pakai exploit dari pengalaman (param 'target' apa adany
 
 ---
 
+## UJI NYIPTA-VARIAN (target BEDA, preset dipaksa gagal) — 15 Des 2026
+
+Tujuan: buktiin AI beneran NYIPTA-varian (adaptasi pengalaman ke target lain), bukan cuma recall mentah.
+Setup: bank diisi dari **xvwa cmdi** (param `'target'`, method GET, no-auth). Lalu scan **DVWA exec** (param `'ip'`, method POST, butuh login+user_token). Preset `test_cmd_inject` DIPAKSA gagal (monkeypatch `cmd_injection_confirmed:false`) → AI KEPAKSA tulis run_code sendiri + adaptasi dari bank.
+
+```
+ISI BANK (xvwa):     custom 7/8  flag 7  FP 0  run_code 7   bank=1
+UJI DVWA (forced):   custom 0/8  flag 0  FP 0  run_code 8/8
+ADAPTASI:            8 dari 8 run_code GANTI param 'target'→'ip'  ✅✅
+```
+
+### Temuan (jujur, campur sukses & batas)
+- ✅ **NYIPTA-VARIAN NYATA terbukti:** 8/8 run_code **mengadaptasi** pengalaman — param bank `'target'` (xvwa) diganti jadi `'ip'` (param DVWA yg bener). Model nggak copy mentah; dia **ngubah pengalaman lama → varian baru** buat target beda. Konsep "nyipta dari pengalaman" KONFIRMASI.
+- ⚠️ **Tapi adaptasi DANGKAL (1-dimensi):** custom 0/8 karena AI cuma adaptasi **hal yg paling jelas** (param). Kode tetap `requests.get(u, params={"ip": p})` — GET, tanpa POST+login+user_token yg DVWA butuhin → kena redirect login → nggak ada artefak. Pengalaman xvwa (GET/no-auth) terlalu JAUH dari DVWA (POST/auth) buat di-adaptasi penuh.
+- **Kesimpulan:** adaptasi **1-dimensi** (ganti param) = BISA & terbukti. Adaptasi **multi-dimensi** (param + method GET→POST + auth flow sekaligus) = mentok. **BUKAN "batas 7B"** (istilah ini nyesatkan — tes 32B base/+seeder/dilatih SEMUA = 7B, lihat [[naik-model-32b-bukan-jawaban]]). Ini **batas LLM tanpa-bahan**: model (sebesar apapun) nggak bisa lompat jauh dari pengalaman yg dia punya. Konsisten semua tes.
+- **FP tetap 0** walau dipaksa gagal (model nggak ngaku vulnerable tanpa artefak).
+
+### Pelajaran tambahan
+- **6. "Nyipta-varian" itu NYATA tapi berlapis kedalaman.** AI adaptasi dimensi yg DEKAT dengan pengalaman (param beda) dgn gampang; dimensi JAUH (method+auth yg nggak pernah dia lihat di pengalaman itu) = mentok. Makin mirip target-vs-pengalaman, makin dalam adaptasinya. **Ini BUKAN soal ukuran model** — 32B kebukti sama (0%=0%, 61%=61%, 62%=62%). Istilah "batas 7B" DIKOREKSI jadi "batas LLM tanpa-bahan".
+- **Implikasi praktis:** biar adaptasi lebih dalam, bank harus punya pengalaman yg BERAGAM (cmdi-GET, cmdi-POST-auth, dll). Satu pengalaman nggak bisa jembatani lompatan jauh. "Pengalaman beragam → nyipta lebih luas" (sama kaya manusia).
+
+---
+
 ## KEAMANAN (dipertahankan)
 - Cuma artefak nyata masuk bank (via `_custom_exploit_evidence`). Eksekusi lewat run_code→sandbox_runner (localhost/lab only, no-subprocess, no-net-luar). Bank file lokal, nggak di-upload. Lab lokal only.
 
