@@ -37,3 +37,22 @@ reward=milestone-shaping). Target: naikin PRESISI recon/tool-call, BUKAN exploit
 - Uji f6 di target yg LEBIH SUSAH (recon-heavy, param tersembunyi) biar beda presisi-recon keliatan
   (3 target ini kegampangan, dua-duanya mentok vulnerable).
 - f2 tetap juara produksi; f6 simpan buat eksperimen.
+
+## UJI RECON-HEAVY (head-to-head f6 vs f2, target susah)
+Target: ginandjuice POLOS (tanpa param, paksa discovery), Juice /rest/products/search, GraphQL.
+| Target | f2 | f6 |
+|--------|-----|-----|
+| ginandjuice polos | vuln m6 s3 | vuln m6 s4 |
+| Juice search | not_conf m5 s6 | not_conf **m6** s6 |
+| GraphQL | vuln m6 s3 | vuln m6 s3 |
+
+TEMUAN: di Juice search (sama-sama nggak nembus), f6 nyampe MILESTONE 6 (anomaly_confirmed tries=1)
+vs f2 milestone 5 (kosong tries=2). TRACE beda telak:
+- f2: get_body -> spam run_code (syntax error 3x) -> STUCK di REFUSED (nyerah, nggak variasi).
+- f6: get_body -> test_param(id=') -> run_code -> test_param(OR 1=1) -> fuzz = LEBIH BANYAK VEKTOR,
+  NGGAK NYANGKUT.
+KESIMPULAN: f6 lebih GIGIH + variatif di recon-heavy (tujuan fase presisi-recon TERCAPAI), tapi verdict
+masih SETARA f2 (2/3, dua-duanya kena bug run_code syntax 7B). f2 TETAP juara umum; f6 LAYAK buat
+target recon-heavy/asing (explore lebih baik). Beda tipis tapi ke arah bener.
+CATATAN: bug run_code SyntaxError (model salah ketik kode panjang) = masalah lama 7B, muncul di dua2nya
+-> seeder kode-lengkap (jangan suruh model nulis) tetap jalan terbaik; ini kandidat fix lanjut.
