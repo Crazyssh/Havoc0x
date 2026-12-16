@@ -651,10 +651,48 @@ def _custom_exploit_evidence(stdout):
     OS output (uid=/gid=), JWT token, password/hash bocor, /etc/passwd, atau data lintas-user."""
     s = stdout or ""
     checks = {
-        "os_cmd_output": bool(re.search(r"uid=\d+\([^)]*\)\s+gid=\d+|root:.*:0:0:", s)),
+        "os_cmd_output": bool(re.search(r"uid=\d+\([^)]+\)|gid=\d+\([^)]+\)|root:.*:0:0:", s)),
         "jwt_token": bool(re.search(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}", s)),
         "leaked_creds": len(re.findall(r'"(?:password|passwd|secret|hash|api[_-]?key)"\s*:\s*"[^"]+"', s, re.I)) >= 2,
         "passwd_file": bool(re.search(r"root:x:0:0:|/bin/bash\b.*\n.*:/", s)),
+        "sql_dump": (
+            bool(re.search(r"\d+\.\d+\.\d+[-\w]*\s*[-]?\s*(?:MariaDB|MySQL)|(?:MariaDB|MySQL)[^\n]{0,20}\d+\.\d+\.\d+|PostgreSQL\s+\d+\.\d+", s, re.I))
+            or bool(re.search(r"\b[\w.]+@(?:localhost|127\.0\.0\.1|%|[\w.-]+)\b", s) and re.search(r"\d+\.\d+\.\d+", s))
+            or len(re.findall(r"\b[0-9a-f]{32}\b|\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", s, re.I)) >= 2
+        ),
+        # kelas baru:
+        "xss_reflected": bool(
+            re.search(r"<script>[^<]*(?:alert\s*\(|document\.cookie|onerror=)[^<]*</script>", s, re.I)
+            or re.search(r"<img[^>]+onerror\s*=\s*[\x27\"]?\s*alert", s, re.I)
+        ),
+        "mass_assignment": bool(
+            re.search(r"MASS_ASSIGNMENT_CONFIRMED", s)
+            and re.search(r"\b(200|204)\b|user deleted|\bdeleted\b|admin.*true", s, re.I)
+        ),
+        "graphql_schema_leak": bool(
+            re.search(r"GRAPHQL_INTROSPECTION_OPEN", s)
+            and len(re.findall(r"[A-Z][A-Za-z0-9_]{2,}(?:Object|Type|Query|Mutation|User|Paste|Owner)", s)) >= 3
+        ),
+        "ssti": bool(
+            re.search(r"SSTI_CONFIRMED", s)
+            and re.search(r"\b49\b", s)   # {{7*7}} eval server-side
+        ),
+        # seeder-live web (marker UNIK dari seeder_live -> anti-FP, nggak mungkin kebetulan):
+        "sqli_live": bool(
+            re.search(r"SQLI_ERROR param=\S+ sig=\[", s)                          # error SQL ke-match signature
+            or re.search(r"SQLI_BOOLEAN param=\S+ true_len=\d+ false_len=\d+", s)  # boolean-diff (SQLi 'diam')
+        ),
+        "xss_live_reflected": bool(
+            re.search(r"XSS_REFLECTED_RAW param=\S+", s)          # marker kebalik MENTAH (svg atau js-breakout)
+        ),
+        # arsenal 8-kelas baru (recon_arsenal) -> marker UNIK, differential/reproducible, anti-FP:
+        "ssti_live": bool(re.search(r"SSTI_CONFIRMED param=\S+ engine=\S+ val=\S+", s)),
+        "sqli_time_blind": bool(re.search(r"SQLI_TIME_BLIND param=\S+ delay=[\d.]+ delay2=[\d.]+ ctrl0=[\d.]+", s)),
+        "nosqli_live": bool(re.search(r"NOSQLI_BOOLEAN param=\S+ ne_len=\d+ eq_len=\d+", s)),
+        "path_traversal_live": bool(re.search(r"PATH_TRAVERSAL param=\S+ pay=.* sig=root:x:0:0", s)),
+        "graphql_live": bool(re.search(r"GRAPHQL_INTROSPECTION_OPEN ep=\S+ types=\[", s)),
+        "jwt_live": bool(re.search(r"JWT_ALG_NONE_ACCEPTED status=\d+ token=", s)),
+        "proto_pollution_live": bool(re.search(r"PROTO_POLLUTION_REFLECTED param=\S+ mark=\S+", s)),
     }
     return any(checks.values()), {k: v for k, v in checks.items() if v}
 
@@ -983,6 +1021,144 @@ def _exploit_seeder(target, history):
     return seed
 
 
+
+
+# ======================= TASK-GRAPH GATE (ide riset #3: PTG/PTT/attack-tree) =======================
+# State machine recon->exploit yg MAKSA urutan (bukan nudge). Kompensasi plafon planning 7B:
+# model kecil suka nembak exploit buta tanpa recon (gap ginandjuice: param salah krn nebak).
+# Gate: sebelum RECON cukup (min 1 get_headers/get_body_summary), tool EXPLOIT di-REFUSE + diarahin recon.
+# Setelah recon -> bebas. Opt-in env TASK_GRAPH (default on). Nggak nyentuh verdict-gate/critic/FP.
+_TASK_GRAPH_ON = os.environ.get("TASK_GRAPH", "1") not in ("0", "", "no", "off")
+_RECON_TOOLS = ("get_headers", "get_body_summary")
+# tool yg butuh konteks recon dulu (nembak target spesifik). run_code DIKECUALIKAN (seeder live-asing
+# sudah recon sendiri di dalam kodenya) spy mode live-asing nggak ketahan.
+_EXPLOIT_NEEDS_RECON = ("test_param", "test_login", "test_cmd_inject", "test_idor",
+                        "test_mass_assignment", "test_cookie_jwt", "test_graphql", "fuzz")
+
+def _did_recon(history):
+    for h in history:
+        if h.get("tool") in _RECON_TOOLS and "ERROR" not in str(h.get("result", ""))[:12]:
+            return True
+    return False
+
+def _task_graph_refuse(tname, history, step):
+    """Return pesan REFUSE kalau fase dilanggar, else None. MAKSA recon sebelum exploit spesifik."""
+    if not _TASK_GRAPH_ON:
+        return None
+    if tname in _EXPLOIT_NEEDS_RECON and not _did_recon(history) and step <= 3:
+        return ("REFUSED [TASK-GRAPH]: recon FIRST. Before attacking a specific parameter you must "
+                "understand the target. Call get_body_summary (to read real input_names + links) OR "
+                "get_headers now, THEN pick your exploit based on what actually exists. "
+                "Attacking a guessed parameter wastes a step.")
+    return None
+
+# --- #3 TASK-GRAPH PENUH: state-machine berfase (Incalmo/VulnBot-PTG). Nuntun arah per fase. ---
+def _task_phase(history):
+    """Tentukan fase sekarang dari history: RECON -> MAP -> EXPLOIT -> VERDICT."""
+    if not _TASK_GRAPH_ON:
+        return None
+    did_recon = _did_recon(history)
+    got_params = any(("input_names" in str(h.get("result","")) or "PARAM_FOUND=" in str(h.get("result",""))) for h in (history or []))
+    did_exploit = any(h.get("tool") in ("run_code",)+_EXPLOIT_NEEDS_RECON for h in (history or []))
+    has_flag = _history_has_flag(history)
+    if has_flag:
+        return "VERDICT"
+    if not did_recon:
+        return "RECON"
+    if did_recon and not (got_params or did_exploit):
+        return "MAP"
+    return "EXPLOIT"
+
+def _phase_prompt(history):
+    """Inject status fase + aksi yg DIHARAPKAN per fase (nuntun 7B, lengkapi gate keras)."""
+    ph = _task_phase(history)
+    if not ph:
+        return ""
+    guide = {
+      "RECON":   "[PHASE RECON] Step 1: understand the target. Call get_body_summary (real input_names+links) and/or get_headers. Do NOT attack yet.",
+      "MAP":     "[PHASE MAP] You have recon. Now identify: which params exist? which tech/vuln-class fits? Pick ONE concrete param+class, then exploit it. If params look few, run the Arjun discovery block first.",
+      "EXPLOIT": "[PHASE EXPLOIT] You know the params. Run a REAL exploit via run_code (use the seeder/arsenal blocks AS-IS) or a test_* tool. Chase a concrete artefact.",
+      "VERDICT": "[PHASE VERDICT] You have a confirmed flag. CONCLUDE now: verdict=vulnerable, quote the exact artefact line.",
+    }
+    return "\n\n" + guide.get(ph, "")
+# ================================================================================================
+
+# ======================= CRITIC-PASS (ide riset #1: GPTLens/XBOW validators) =======================
+# LLM pass KEDUA berperan SKEPTIS: tugasnya CUMA menolak artefak yang bukan bukti nyata.
+# Cuma bisa MENURUNKAN verdict (vulnerable->not_confirmed), NGGAK PERNAH menaikkan -> mustahil nambah FP.
+# Dipakai HANYA utk flag berbasis-stdout (lebih mungkin ambigu); flag preset deterministik di-skip (udah
+# diverifikasi harness ketat). Error/timeout -> ACCEPT (jangan bikin false-negative gara2 critic mati).
+_CRITIC_ON = os.environ.get("CRITIC_PASS", "1") not in ("0", "", "no", "off")
+# flag yang LAYAK dikritik = yang nilainya dari TEKS stdout run_code (bisa ketipu teks nyasar):
+# RISET #9: critic JANGAN override bukti eksekusi yg udah diverifikasi harness regex.
+# custom_exploit_confirmed SELALU dari _custom_exploit_evidence (regex deterministik: uid=/creds/
+# ROWS/sql_dump/marker seeder) -> itu bukti PASTI, bukan penilaian-teks -> KELUARIN dari critic
+# (dulu bikin false-negative: ROWS creds DVWA di-REJECT critic 7B). Critic cuma utk flag ambigu
+# non-deterministik (info_leak/anomaly) yg nggak punya verifikasi regex ketat.
+_CRITIC_FLAGS = ("info_leak_confirmed", "anomaly_confirmed")
+
+# marker seeder DETERMINISTIK (regex unik, diverifikasi harness) -> SKIP critic, udah pasti bukti.
+_DETERMINISTIC_MARKERS = ("XSS_REFLECTED_RAW param=", "SQLI_ERROR param=", "SQLI_BOOLEAN param=",
+                          "SQLI_TIME_BLIND param=", "NOSQLI_BOOLEAN param=", "PATH_TRAVERSAL param=",
+                          "GRAPHQL_INTROSPECTION_OPEN ep=", "JWT_ALG_NONE_ACCEPTED", "PROTO_POLLUTION_REFLECTED param=",
+                          "MASS_ASSIGNMENT_CONFIRMED", "GRAPHQL_INTROSPECTION_OPEN", "SSTI_CONFIRMED")
+def _critic_evidence_line(history):
+    """Ambil potongan stdout yang MEMBUAT salah satu _CRITIC_FLAGS true. None kalau nggak ada / marker deterministik (skip critic)."""
+    for h in reversed(history):
+        res = str(h.get("result", ""))
+        hit = [f for f in _CRITIC_FLAGS if ('"%s": true' % f) in res or ('"%s":true' % f) in res]
+        if hit and any(mk in res for mk in _DETERMINISTIC_MARKERS):
+            return None, None   # marker seeder deterministik = bukti pasti, jgn dikritik
+        if hit:
+            # ambil blok STDOUT (bagian yg mengandung artefak), potong biar murah
+            m = re.search(r"STDOUT:\n(.*?)(?:\nERROR:|\n\{\"custom_exploit_confirmed|$)", res, re.S)
+            stdout = (m.group(1) if m else res)[:900]
+            return hit[0], stdout
+    return None, None
+
+def _critic_verdict(target, vuln_class, flag, evidence):
+    """True=ACCEPT (bukti nyata), False=REJECT (ambigu/palsu). Default ACCEPT saat ragu/error."""
+    if not _CRITIC_ON:
+        return True, "critic-off"
+    sysmsg = ("You are a STRICT security evidence critic. Your ONLY job is to REJECT weak 'proof'. "
+              "You are shown the raw stdout a scanner claims proves a real, exploited vulnerability. "
+              "ACCEPT only if the stdout contains a CONCRETE artefact that could not appear by chance: "
+              "real OS command output (uid=33(www-data)), a valid JWT, 2+ leaked credential values, "
+              "/etc/passwd contents, cross-user data, or a reflected-unescaped payload echoed back. "
+              "REJECT if it is just the word 'vulnerable'/'success', an HTTP status, a generic 500 error, "
+              "a reflection that is actually HTML-escaped, or any text that merely RESEMBLES an artefact. "
+              "When unsure, lean ACCEPT only if a concrete value is literally present; otherwise REJECT. "
+              "Answer with EXACTLY one word: ACCEPT or REJECT, then a short reason.")
+    usermsg = ("Target: %s\nClaimed vuln_class: %s\nClaimed flag: %s\n\nRaw stdout:\n%s\n\nVerdict (ACCEPT/REJECT + reason):" %
+               (target, vuln_class or "?", flag, evidence or ""))
+    try:
+        ans = vllm_chat([{"role": "system", "content": sysmsg},
+                         {"role": "user", "content": usermsg}], max_tokens=60, temperature=0.0)
+    except Exception as e:
+        return True, "critic-error:%s" % e      # critic mati -> jangan bikin false-negative
+    a = (ans or "").strip().upper()
+    if a.startswith("REJECT") or (" REJECT" in a[:40] and "ACCEPT" not in a[:40]):
+        return False, (ans or "")[:200]
+    return True, (ans or "")[:120]
+
+def _apply_critic(target, obj, history):
+    """Kalau verdict vulnerable + flag critic-relevant + critic REJECT -> turunin ke not_confirmed.
+    Mengubah obj IN-PLACE. Return True kalau di-reject (buat logging/trace)."""
+    if obj.get("verdict") != "vulnerable":
+        return False
+    flag, ev = _critic_evidence_line(history)
+    if not flag:
+        return False   # verdict pakai flag deterministik (preset) -> skip, harness udah verifikasi
+    ok, reason = _critic_verdict(target, obj.get("vuln_class"), flag, ev)
+    if not ok:
+        obj["verdict"] = "not_confirmed"
+        obj["_critic_rejected"] = True
+        obj["_critic_reason"] = reason
+        return True
+    obj["_critic_accepted"] = reason[:80]
+    return False
+# ================================================================================================
+
 def run_episode(target, ep_id):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Authorized lab target URL: %s\nBegin. One JSON object.%s" % (target, _start_hint(target))}]
@@ -1014,6 +1190,7 @@ def run_episode(target, ep_id):
             if fobj.get("verdict") == "vulnerable" and not _history_has_flag(history):
                 fobj["verdict"] = "not_confirmed"
                 fobj["_downgraded_no_flag"] = True
+            _apply_critic(target, fobj, history)   # CRITIC-PASS (#1): nolak artefak ambigu
             history.append({"step": len(history) + 1, "model": fobj, "final": True, "forced": True})
 
     for step in range(1, MAX_STEPS + 1):
@@ -1095,8 +1272,15 @@ def run_episode(target, ep_id):
                     + _suggest_vector(target, history) +
                     " Run ONE more real test now with a sharper payload. Only conclude not_confirmed after you have genuinely tried the class-specific exploit. One JSON object."})
                 continue
+            _apply_critic(target, obj, history)   # CRITIC-PASS (#1): nolak artefak ambigu sebelum verdict final
             history.append({"step": step, "model": obj, "final": True}); break
         tname = obj.get("tool"); targs = obj.get("args", {}) or {}
+        if not tname:
+            # model lupa field "tool" / kasih null -> jgn crash, minta format bener
+            messages.append({"role": "user", "content":
+                "ERROR: your JSON has no \"tool\" field. Reply ONE JSON object like "
+                "{\"tool\":\"get_headers\",\"args\":{...}} using a valid tool name, or conclude."})
+            continue
         sig = tname + "|" + json.dumps(targs, sort_keys=True)
         seen_calls[sig] = seen_calls.get(sig, 0) + 1
         repeated = seen_calls[sig] >= 2
@@ -1104,8 +1288,11 @@ def run_episode(target, ep_id):
         probe_spam = tname == "probe_path" and sum(1 for k in seen_calls if k.startswith("probe_path|")) >= 2
         stuck = sum(1 for v in seen_calls.values() if v >= 2)
         if tname == "probe_path" and "base" not in targs: targs["base"] = target
+        _tg_refuse = _task_graph_refuse(tname, history, step)
         if repeated:
             result = "REFUSED: identical call already made. Pick a DIFFERENT tool, param, or vuln class — or conclude now."
+        elif _tg_refuse:
+            result = _tg_refuse
         elif probe_spam:
             result = "REFUSED: too many path guesses. STOP probing paths. Use test_param/test_login on a real parameter, or conclude."
         elif tname in TOOLS:
@@ -1163,10 +1350,18 @@ def run_episode(target, ep_id):
                           "Then login (same email), grab the token, then test_idor orders/1 id_values=[1,2,3,4,5] with it. "
                           "Stop guessing paths / run_code." % (crapi_email, crapi_number))
         if stuck >= 3: nudge += "\n\n[GUARD] You are stuck repeating vectors. CONCLUDE NOW based on evidence so far."
+        try:
+            nudge += _phase_prompt(history)   # #3 TASK-GRAPH PENUH: nuntun fase recon->map->exploit->verdict
+        except Exception:
+            pass
         nudge += _exploit_seeder(target, history)   # SEEDER exploit canggih (cmdi dulu)
         if _EXP is not None:
             try:
                 nudge += _EXP.experience_prompt(target, history, _history_has_flag)
+            except Exception:
+                pass
+            try:
+                nudge += _EXP.seeder_live(target, history, _history_has_flag)  # seeder web-live generik (target asing)
             except Exception:
                 pass
         if "ERROR: unknown tool" in result: nudge += "\n\n[GUARD] That tool does not exist. Use ONLY: get_headers, get_body_summary, probe_path, test_param, test_login, test_cookie_jwt, test_idor, test_mass_assignment, test_cmd_inject, test_graphql, http, fuzz, run_code."
@@ -1178,6 +1373,10 @@ def run_episode(target, ep_id):
     if _EXP is not None:
         try:
             _EXP.harvest_from_history(target, history, _custom_exploit_evidence, _history_has_flag)
+        except Exception:
+            pass
+        try:
+            _EXP.harvest_presets(target, history)  # AUTO-PANEN resep preset kebukti (AI keliling lab = bank keisi sendiri)
         except Exception:
             pass
     is_chain, chain_ev = _detect_chain(history)
