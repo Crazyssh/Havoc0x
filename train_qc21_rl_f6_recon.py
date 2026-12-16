@@ -268,6 +268,8 @@ def main():
     targets = build_targets()
 
     running = {"bola": [], "custom": [], "single": [], "fp": [], "std": []}
+    best_metric = -1e9
+    best_dir = args.out + "_best"
     for it in range(1, iters + 1):
         target = random.choice(targets)
         model.config.use_cache = True; model.eval()
@@ -290,6 +292,18 @@ def main():
         print("[iter %d] tgt=%s rewards=%s mean=%.2f std=%.2f | bola=%d custom=%d flag=%d fp=%d" % (
             it, tag, [round(r,2) for r in rewards], mean_r, std_r, n_bola, n_custom, n_flag, n_fp), flush=True)
 
+        # METRIK untuk best-by-metric: flag + bonus artefak (bola/custom) - penalti FP.
+        la0 = lambda k: sum(running[k][-20:]) / max(1, len(running[k][-20:]))
+        cur_metric = la0("single") + 0.5 * la0("bola") + 0.8 * la0("custom") - 0.3 * la0("fp")
+        # SAVE BEST-BY-METRIC: simpan ckpt-terbaik ke dir terpisah (nggak ketimpa over-training).
+        if (not args.smoke) and it >= 20 and cur_metric > best_metric:
+            best_metric = cur_metric
+            model.save_pretrained(best_dir); tok.save_pretrained(best_dir)
+            print("  [ckpt-BEST] metric=%.3f saved -> %s @ iter %d" % (cur_metric, best_dir, it), flush=True)
+        # SAVE PERIODIK: SEBELUM cek std biar nggak ke-skip saat std~0 (FIX bug ckpt-skip).
+        if (not args.smoke) and it % args.save_every == 0:
+            model.save_pretrained(args.out)
+            print("  [ckpt] saved -> %s @ iter %d" % (args.out, it), flush=True)
         if std_r < 1e-4:
             print("  (skip update: reward seragam, no sinyal)", flush=True); continue
 
@@ -339,9 +353,6 @@ def main():
                 print("  -> tugas kebanyakan terlalu gampang/susah seragam. Perlu tune bobot/hint.", flush=True)
                 break
 
-        if not args.smoke and it % args.save_every == 0:
-            model.save_pretrained(args.out)
-            print("  [ckpt] saved -> %s @ iter %d" % (args.out, it), flush=True)
 
     if not args.smoke:
         model.save_pretrained(args.out); tok.save_pretrained(args.out)
