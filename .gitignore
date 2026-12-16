@@ -59,3 +59,4 @@ _*_source/
 # Scratch / temp research dumps
 traditional_web_vulns.json
 *_tmp/
+.fzn_scan/
