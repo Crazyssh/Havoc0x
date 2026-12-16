@@ -1090,7 +1090,12 @@ def _phase_prompt(history):
 # diverifikasi harness ketat). Error/timeout -> ACCEPT (jangan bikin false-negative gara2 critic mati).
 _CRITIC_ON = os.environ.get("CRITIC_PASS", "1") not in ("0", "", "no", "off")
 # flag yang LAYAK dikritik = yang nilainya dari TEKS stdout run_code (bisa ketipu teks nyasar):
-_CRITIC_FLAGS = ("custom_exploit_confirmed", "info_leak_confirmed", "anomaly_confirmed")
+# RISET #9: critic JANGAN override bukti eksekusi yg udah diverifikasi harness regex.
+# custom_exploit_confirmed SELALU dari _custom_exploit_evidence (regex deterministik: uid=/creds/
+# ROWS/sql_dump/marker seeder) -> itu bukti PASTI, bukan penilaian-teks -> KELUARIN dari critic
+# (dulu bikin false-negative: ROWS creds DVWA di-REJECT critic 7B). Critic cuma utk flag ambigu
+# non-deterministik (info_leak/anomaly) yg nggak punya verifikasi regex ketat.
+_CRITIC_FLAGS = ("info_leak_confirmed", "anomaly_confirmed")
 
 # marker seeder DETERMINISTIK (regex unik, diverifikasi harness) -> SKIP critic, udah pasti bukti.
 _DETERMINISTIC_MARKERS = ("XSS_REFLECTED_RAW param=", "SQLI_ERROR param=", "SQLI_BOOLEAN param=",
