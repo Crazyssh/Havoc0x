@@ -56,3 +56,34 @@ masih SETARA f2 (2/3, dua-duanya kena bug run_code syntax 7B). f2 TETAP juara um
 target recon-heavy/asing (explore lebih baik). Beda tipis tapi ke arah bener.
 CATATAN: bug run_code SyntaxError (model salah ketik kode panjang) = masalah lama 7B, muncul di dua2nya
 -> seeder kode-lengkap (jangan suruh model nulis) tetap jalan terbaik; ini kandidat fix lanjut.
+
+## TRAINING ULANG f6 v2 (fix ckpt-skip + best-by-metric) + H2H
+Fix bug ckpt-skip DITERAPKAN (save periodik + save best-by-metric SEBELUM cek std<1e-4).
+Latih ulang 130 iter (dipotong dari 200 atas keputusan user; puncak di tengah, hemat ~2 jam).
+
+KURVA BEST (ketangkep rapi, 14x update monoton): iter20 0.249 -> iter50 0.556 -> PUNCAK 0.560 @ iter85
+-> plateau sampai iter130. FIX TERBUKTI: iter std~0 (40/80/120/125/130, "skip update") NGGAK LAGI
+nendang save -> puncak NGGAK HILANG (beda f6 lama yg ckpt iter~100 ilang, kesisa iter75).
+FP 0 sepanjang training. Skill lama kejaga (DVWA cmdi flag 16/16, Juice login 16/16).
+ckpt: /home/ubuntu/llama_ft/qc21_rl_f6_recon_v2_best (puncak) + _v2 (periodik iter125).
+
+HEAD-TO-HEAD f6_best(iter85) vs f2 (4 target, BANK KOSONG + no-preset = FAIR):
+| Target | f2 | f6_best |
+|--------|-----|---------|
+| ginandjuice catalog polos | not_conf m6 | not_conf m5 |
+| DVWA exec/cmdi | not_conf m5 | not_conf m5 |
+| Juice search | not_conf m5 | **vuln m5** (sql_error_signature) |
+| VAmPI _debug | **vuln m6** (info_leak) | not_conf m6 [CRITIC-REJ] |
+-> f2 1/4 vuln, f6_best 1/4 vuln = SETARA (sampel kecil).
+
+TEMUAN: (1) Menang di TARGET BEDA: f2 di _debug (info_leak), f6 di Juice search (SQLi) -> f6 NEMBUS
+SQLi-recon yg f2 gagal (konsisten tujuan presisi-recon). (2) f6 _debug kena [CRITIC-REJ] walau flag
+info_leak_confirmed ADA -> BUKAN bug: info_leak = bukti PENILAIAN-TEKS (beda custom_exploit yg regex-
+deterministik yg udah dikecualikan dari critic), critic BENAR nyaring ("data user normal, bukan artefak
+yg nggak mungkin kebetulan") = pro-FP-0. f2 nerima tanpa saring-skeptis. (3) ginandjuice+DVWA dua2nya
+nggak nembus di uji FAIR ini (bank kosong, no preset) = wajar, beda dari uji berpreset/berbank sebelumnya.
+
+KESIMPULAN JUJUR: f6 v2 (fix ckpt) SETARA f2, BUKAN juara baru (konfirmasi ke-5 pola "puncak-di-tengah
+lalu plateau, setara bukan menang telak"). f2 TETAP JUARA UMUM. f6_best = adapter alternatif buat
+recon-heavy/SQLi (unggul tipis di situ). Nilai utama kerjaan ini: BUG CKPT-SKIP FIXED + best-by-metric
+PERMANEN (dipakai training RL ke depan, puncak nggak bakal hilang lagi).
